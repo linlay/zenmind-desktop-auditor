@@ -2,11 +2,11 @@ import { catalog } from './catalog.mjs';
 import { BACKEND_METHODS, validateResult } from './workflow.mjs';
 export const relations = { 'connector.describe': ['connector.list', 'connectorId'], 'skill.describe': ['skill.list', 'skillId'], 'kanban.issues.get': ['kanban.issues.list', 'id', 'issueId'] };
 export const resultStatus = (path, value) => value?.cancelled === true || value?.canceled === true || value?.status === 'cancelled' ? 'cancelled'
-  : ['failure', 'failed'].includes(value?.status) || path === 'connector.invoke' && (typeof value.exitCode === 'number' && value.exitCode !== 0 || value.mcp?.isError === true) ? 'business-failed'
+  : ['failure', 'failed'].includes(value?.status) || path === 'connector.invoke' && (typeof value.exitCode === 'number' && value.exitCode !== 0 || value.mcp?.isError === true) || path === 'mcp.invoke' && value.mcp?.isError === true ? 'business-failed'
   : ['auth.isAvailable', 'desktop.capabilities.has'].includes(path) && value === false || ['denied', 'restricted', 'unavailable'].includes(value?.permission) ? 'blocked'
   : ['desktop.chat.open', 'desktop.copilot.open', 'desktop.copilot.close', 'desktop.notification.show', 'desktop.browser.openExternal', 'artifact.open', 'desktop.clipboard.writeText'].includes(path) ? 'observe' : 'passed';
-const conditionCodes = new Set(['bridge_unavailable', 'sdk_unavailable', 'assistant_agent_unavailable', 'assistant_agent_unsupported', 'desktop_identity_required', 'kanban_unavailable', 'service_unavailable', 'connector_auth_required', 'connector_auth_expired', 'permission_denied', 'unavailable', 'not_implemented', 'webapp_ui_unavailable', 'copilot_disabled']);
-export function errorStatus(error) { return ['cancelled', 'aborted'].includes(error.code) || error.name === 'AbortError' ? 'cancelled' : conditionCodes.has(error.code) || error.code === 'prerequisite_required' ? 'blocked' : 'failed'; }
+const conditionCodes = new Set(['bridge_unavailable', 'sdk_unavailable', 'assistant_agent_unavailable', 'assistant_agent_unsupported', 'desktop_identity_required', 'kanban_unavailable', 'service_unavailable', 'connector_auth_required', 'connector_auth_expired', 'sso_identity_unavailable', 'mcp_unavailable', 'mcp_authority_required', 'permission_denied', 'unavailable', 'not_implemented', 'webapp_ui_unavailable', 'copilot_disabled']);
+export function errorStatus(error) { return ['cancelled', 'aborted', 'mcp_canceled'].includes(error.code) || error.name === 'AbortError' ? 'cancelled' : conditionCodes.has(error.code) || error.code === 'prerequisite_required' ? 'blocked' : 'failed'; }
 export async function withTimeout(work, signal, timeoutMs = 12000) {
   const controller = new AbortController();
   const abort = () => controller.abort(signal.reason || Object.assign(Error('测试已停止'), { code: 'cancelled' }));

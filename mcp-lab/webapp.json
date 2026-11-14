@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 2,
+  "id": "webapp-9c53ac60f3538006",
+  "key": "mcp-lab",
+  "label": "MCP Lab",
+  "version": "0.1.0",
+  "target": "any",
+  "appConfig": {
+    "purpose": "Invoke remote MCP tools without installing a connector"
+  },
+  "frontend": {
+    "root": "frontend",
+    "index": "index.html",
+    "routeConfig": {
+      "backendPrefixes": [
+        "/api"
+      ]
+    }
+  },
+  "backend": {
+    "command": {
+      "type": "electron-node",
+      "entry": "backend/server.mjs"
+    },
+    "health": {
+      "type": "http",
+      "path": "/api/health",
+      "startupTimeoutMs": 10000
+    },
+    "shutdownTimeoutMs": 3000
+  }
+}

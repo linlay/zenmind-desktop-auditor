@@ -10,59 +10,56 @@
 </head>
 <body>
   <aside class="sidebar">
-    <a class="brand" href="#overview"><span class="brand-icon">B<span>↗</span></span><span>Bridge Lab<small>DESKTOP AUDITOR</small></span></a>
+    <a class="brand" href="#overview"><span class="brand-icon">B<span>↗</span></span><span>Bridge Lab</span></a>
     <div class="nav-label">测试工作台</div>
     <nav id="navigation" aria-label="能力分组"></nav>
-    <div class="sidebar-footer"><span class="connection-dot"></span><span id="connection">正在检测 Desktop…</span><small>LOCAL TEST APPLICATION · v0.4.0</small></div>
   </aside>
   <main>
-    <header class="topbar"><span>Desktop <span class="slash">/</span> WebApp Bridge</span><div class="host-meta"><span id="theme-meta">主题 —</span><span id="locale-meta">语言 —</span><span id="version-meta" class="badge">SDK —</span></div></header>
     <section id="overview" class="section overview">
-      <div class="eyebrow">BRIDGE CAPABILITY WORKBENCH</div>
-      <div class="heading-row"><div><h1>让每一次调用，都可验证。</h1><p>检查宿主能力，调试 Agent，验证前后端通道。</p></div><div class="toolbar"><label class="check-label"><input id="report-details" type="checkbox">报告包含脱敏详情</label><button id="export-report" class="secondary">导出报告 ↓</button><button id="run-all" class="primary">一键测试 <span>↗</span></button><button id="run-page" class="secondary">前端只读自检</button><button id="stop-tests" disabled>停止测试</button></div></div>
+      <div class="heading-row"><h1>总览</h1><div class="toolbar"><label class="check-label"><input id="report-details" type="checkbox">报告包含脱敏详情</label><button id="export-report" class="secondary">导出报告 ↓</button><button id="run-all" class="primary">前后端只读自检 <span>↗</span></button><button id="run-page" class="secondary">前端只读自检</button><button id="stop-tests" disabled>停止测试</button></div></div>
       <div id="environment-notice" class="notice" role="status">正在加载宿主 SDK…</div>
       <div id="summary" class="summary" aria-live="polite"></div>
-      <div class="overview-bottom"><span><i class="tiny-dot"></i> 一键测试只运行只读接口与传输探针；模型、原生界面和预留方法需手动验收</span><span id="last-check">尚未运行</span></div>
-      <div id="suite-status" role="status" aria-live="polite">一键测试尚未运行</div><progress id="suite-progress" value="0" max="1" aria-label="一键测试进度"></progress><details class="contract-details"><summary>本轮逐项结果</summary><div id="suite-results"></div></details>
+      <div class="overview-bottom"><span><i class="tiny-dot"></i> 检查连接、目录及 HTTP / WebSocket；模型、写入和原生界面需手动测试</span><span id="last-check">尚未运行</span></div>
+      <div id="suite-status" role="status" aria-live="polite">只读自检尚未运行</div><progress id="suite-progress" value="0" max="1" aria-label="只读自检进度"></progress><details id="suite-details" class="contract-details"><summary>本轮逐项结果</summary><label class="check-label"><input id="suite-show-all" type="checkbox">包含手动与预留项</label><div id="suite-results"></div></details>
       <details class="contract-details"><summary>契约版本与能力覆盖</summary><pre id="contract-info">尚未读取构建信息</pre><div id="coverage-info"></div></details>
     </section>
     <section id="workflow" class="section">
-      <div class="section-heading"><div><span class="eyebrow">01 / PREPARE</span><h2>准备</h2><p>先准备数据，再沿同一份返回结果测试下游。前后端共享本应用的 Chat，原生预览和另存为由前端发起。</p></div><label class="inline-label">调用通道<select id="agent-channel"><option value="page">前端 SDK</option><option value="backend">后端 SDK</option></select></label></div>
+      <div class="section-heading"><div><span class="eyebrow">01 / PREPARE</span><h2>准备</h2><p>生成产物后，选择文件验证。预览与另存为使用前端。</p></div><label class="inline-label">调用通道<select id="agent-channel"><option value="page">前端 SDK</option><option value="backend">后端 SDK</option></select></label></div>
       <div class="notice"><div id="agent-status" role="status">正在读取智能体配置…</div><div class="button-row"><button id="agent-refresh">刷新配置</button></div><label id="agent-backend-consent" class="check-label" hidden><input id="agent-backend-writes" type="checkbox">允许本次手动后端调用产生副作用</label></div>
       <ol class="workflow-steps"><li>检查连接并选择有文件工具的 Agent</li><li>发起产物任务，等待文件实际发布</li><li>选择返回的 Chat 和文件，验证元数据、内容及预览</li></ol>
       <div class="workspace-grid">
-        <article class="panel"><h3>1 · 准备测试数据</h3><p class="hint">使用上方选择的调用通道。此步骤会调用模型；产物需要 file_write 与 artifact_publish，通常使用 GENERAL / CODER。EXECUTOR 不一定具备发布工具。</p>
-          <label for="artifact-prompt">文件任务（可修改）</label><textarea id="artifact-prompt" rows="5">请创建可下载的 Markdown 文件 bridge-lab-verification.md，正文包含标题“Bridge Lab 验收”、一张含商品 A 80 元与商品 B 48 元的表格，以及总额 128 元。请实际写入当前 Chat 的文件，再调用 artifact_publish 发布，最终回复使用工具返回的真实下载链接。如果没有文件写入或发布工具，请明确说明，不要仅在回复里展示正文，也不要编造文件链接或标识。</textarea>
+        <article class="panel"><h3>1 · 准备测试数据</h3><p class="hint">会调用模型；Agent 需具备文件写入与 artifact_publish 工具。</p>
+          <label for="artifact-prompt">文件任务（可修改）</label><textarea id="artifact-prompt" rows="3">请创建可下载的 Markdown 文件 bridge-lab-verification.md，正文包含标题“Bridge Lab 验收”、一张含商品 A 80 元与商品 B 48 元的表格，以及总额 128 元。请实际写入当前 Chat 的文件，再调用 artifact_publish 发布，最终回复使用工具返回的真实下载链接。如果没有文件写入或发布工具，请明确说明，不要仅在回复里展示正文，也不要编造文件链接或标识。</textarea>
           <div class="button-row"><button id="workflow-check">检查连接</button><button id="prepare-artifacts" class="primary">生成测试产物</button><button id="workflow-unsubscribe">中止等待</button></div><pre id="workflow-result" class="output" aria-live="polite">点击「生成测试产物」将新建聊天；只查询不会生成文件。不会自动重发任务。</pre>
         </article>
         <article class="panel"><h3>2 · 选择真实结果</h3><label for="artifact-chat">本页实际发起的 Chat</label><select id="artifact-chat"></select><div class="button-row"><button id="refresh-artifacts">刷新产物列表</button><button id="more-artifacts">加载下一页</button></div>
           <label for="artifact-choice">已发布的文件（来自所选 Chat）</label><select id="artifact-choice"></select><div id="artifact-context" class="identity"></div><p id="artifact-readiness" class="hint" role="status"></p>
-          <div class="button-row"><button id="artifact-inspect" class="primary">验证元数据和内容</button><button id="artifact-preview">在 Desktop 预览</button><button id="artifact-save">另存为</button><button id="artifact-to-execute">将已读内容带入 execute</button></div><p class="hint">读到完整文本后，可将真实内容带入执行区，再手动执行结构化提取。产物发布和 result_submit 需要 Agent 分别具备对应工具。</p><pre id="artifact-result" class="output" aria-live="polite">尚未选择产物</pre>
+          <div class="button-row"><button id="artifact-inspect" class="primary">验证元数据和内容</button><button id="artifact-preview">在 Desktop 预览</button><button id="artifact-save">另存为</button><button id="artifact-to-execute">将已读内容带入 execute</button></div><p class="hint">完整文本可填入执行区，再手动执行。</p><pre id="artifact-result" class="output" aria-live="polite">尚未选择产物</pre>
         </article>
       </div>
     </section>
-    <section id="assistant" class="section">
-      <div class="section-heading"><div><span class="eyebrow">02 / ASSISTANT</span><h2>智能体</h2><p>使用上方关联流程选择的调用通道；原生方法卡片始终由前端调用。</p></div><div class="toolbar"><label class="inline-label">智能体<select id="assistant-agent"><option value="">使用默认智能体</option></select></label><button id="assistant-agent-refresh">刷新智能体</button></div></div>
+    <section id="agent" class="section">
+      <div class="section-heading"><div><span class="eyebrow">02 / AGENT</span><h2>智能体</h2><p>使用上方关联流程选择的调用通道；原生方法卡片始终由前端调用。</p></div><div class="toolbar"><button id="agents-refresh">刷新智能体列表</button></div></div>
       <div class="workspace-grid">
-        <article class="panel"><div class="panel-heading"><h3>聊天测试</h3><span class="badge">QUERY</span></div>
-          <label for="chat-message">消息</label><textarea id="chat-message" rows="4">请只回复：Bridge Lab 连接成功。</textarea>
-          <label for="chat-skills">技能与挂载状态 <span class="muted">可附加的项可按 Ctrl / ⌘ 多选</span></label><select id="chat-skills" multiple size="2" aria-label="聊天技能"></select><p class="hint">刷新可读取实际技能目录。Agent 已挂载技能自动生效；包内声明的附加引用才可手动选择，其余条目只显示挂载状态。</p>
+        <article class="panel"><div class="panel-heading"><h3>聊天测试</h3><span class="badge">QUERY</span></div><label for="chat-agent">聊天智能体</label><select id="chat-agent"><option value="">使用默认智能体</option></select>
+          <label for="chat-message">消息</label><textarea id="chat-message" rows="3">请只回复：Bridge Lab 连接成功。</textarea>
+          <label id="chat-skills-label">技能</label><div id="chat-skills" class="skill-list" role="group" aria-labelledby="chat-skills-label"></div><p id="chat-skills-note" class="hint">已挂载技能自动生效；刷新查看目录。</p>
           <div class="button-row"><button id="chat-sync" class="primary">同步聊天</button><button id="chat-background">后台聊天</button><button id="chat-history">查看本次对话历史</button><button id="load-skills" class="text-button">刷新技能</button></div>
-          <p class="hint">同步聊天可能受 120 秒超时限制；长任务使用后台模式。普通聊天仅验证回复；需要文件请先运行上方「生成测试产物」。</p>
-          <div class="run-controls"><button id="subscribe-run">订阅 / 续订</button><button id="abort-subscription">中止订阅</button><button id="stop-run" class="danger">停止 run</button></div>
+          <p class="hint">同步请求限时 120 秒，长任务用后台模式；文件任务见「准备」。</p>
+          <div class="run-controls"><button id="subscribe-run">观察 / 继续观察</button><button id="abort-subscription">解除观察</button><button id="stop-run" class="danger">中断运行</button></div>
           <div id="chat-identity" class="identity">chatId — · runId —</div><pre id="chat-text" class="output chat-output" aria-live="polite">等待消息</pre>
           <div class="event-result"><h4>事件流（最近 256 条）</h4><pre id="chat-events" class="output"></pre></div>
         </article>
-        <article class="panel"><div class="panel-heading"><h3>结构化执行</h3><span class="badge">EXECUTE</span></div>
-          <p class="hint">需要支持 result_submit 的 Native Agent；不支持时请切换智能体，宿主不会自动换成其他智能体。</p>
-          <label for="execute-message">任务说明</label><textarea id="execute-message" rows="2">提取订单金额；无法识别时提交 failure。</textarea>
-          <label for="execute-input">input JSON（可留空）</label><textarea id="execute-input" class="code-input" rows="3">{"text":"订单总额 128 元"}</textarea>
-          <label for="execute-schema">outputSchema JSON</label><textarea id="execute-schema" class="code-input" rows="5">{"type":"object","properties":{"amount":{"type":"number"}},"required":["amount"],"additionalProperties":false}</textarea>
+        <article class="panel"><div class="panel-heading"><h3>结构化执行</h3><span class="badge">EXECUTE</span></div><label for="execute-agent">结构化执行智能体</label><select id="execute-agent"><option value="">使用默认智能体</option></select>
+          <p class="hint">Agent 需支持 result_submit。</p>
+          <label for="execute-message">任务说明</label><textarea id="execute-message" rows="2">从 input.text 的多笔订单和客服记录中，提取目标订单 ZM-20261110-2048 的原始实际支付金额（人民币）。优先采用支付成功记录，排除其他订单、标价、优惠和退款金额；仅提交符合 Schema 的 amount，证据不足时提交 failure。</textarea>
+          <label for="execute-input">input JSON（可留空）</label><textarea id="execute-input" class="code-input" rows="3">{"targetOrderId": "ZM-20261110-2048", "currency": "CNY", "text": "【电商客服工作台导出 · 2026-11-10 16:35】\n本批次共 5 笔订单，币种均为人民币。金额标签不同，不能把商品标价、优惠金额、退款额或其他订单的金额当作目标订单实付。\n\n订单 ZM-20261110-2046｜客户：顾女士｜状态：已签收\n商品：咖啡滤纸 2 盒，每盒 79 元；商品小计 158.00，优惠券 30.00，包邮。支付宝实付 128.00 元。售后：无。\n\n订单 ZM-20261110-2048｜客户：周先生｜状态：已发货\n商品行 1：桌面支架，单价 259.00，数量 2，小计 518.00。\n商品行 2：收纳配件，单价 128.00，数量 1，小计 128.00。\n商品原价合计 646.00；店铺满减 50.00；平台优惠券 30.00；运费 10.80。提交订单时页面显示应付 576.80。\n支付记录 PAY-884021：2026-11-10 14:26:18，微信支付，状态「支付成功」，实际扣款 576.80 元。\n后续记录：16:05:00 客户申请退回配件的一部分，申请退款 49.00 元，状态「审核中」；这不是订单支付金额，尚无退款成功记录。\n物流记录：顺丰，运单 SF-TEST-2048，收件信息已脱敏；预计次日送达。发票抬头为个人，发票金额随最终交易核定。\n\n订单 ZM-20261110-2049｜客户：李女士｜状态：已取消\n商品标价 920.00；系统曾预估应付 860.00，但支付超时自动关闭，实际支付 0.00 元。客服备注「不要把未付款当已收款」。\n\n订单 ZM-20261110-2051｜客户：陈先生｜状态：待发货\n商品原价 299.00，会员折扣 34.50，运费 0.00，银行卡实际支付 264.50 元。支付单号与目标订单不同。\n\n订单 ZM-20261110-2053｜客户：王女士｜状态：部分退款完成\n订单支付金额 410.00，退款成功 60.00，账务净入账 350.00。该笔不是本次查询目标。\n\n客服交接备注：本次只核对订单 ZM-20261110-2048 的原始实际支付金额。不要合计本批订单，不要减去审核中的退款；若没有明确支付成功证据，应返回 failure，不要从其他订单推测。\n"}</textarea>
+          <label for="execute-schema">outputSchema JSON</label><textarea id="execute-schema" class="code-input" rows="3">{"type":"object","properties":{"amount":{"type":"number"}},"required":["amount"],"additionalProperties":false}</textarea>
           <div class="button-row"><button id="execute-run" class="primary">执行任务 ↗</button><button id="execute-cancel">取消执行</button><button id="execute-history">查看执行对话历史</button><button id="execute-copy" class="text-button">复制请求</button></div>
           <pre id="execute-result" class="output" aria-live="polite">等待执行</pre>
         </article>
       </div>
-      <div class="method-details"><h3>Assistant 方法卡片与图片测试</h3><div data-cards="assistant" class="cards"></div></div>
+      <div class="method-details"><h3>Agent 方法卡片</h3><div data-cards="agent" class="cards"></div></div>
     </section>
     <div id="capability-sections"></div>
     <section id="backend" class="section">
@@ -70,19 +67,19 @@
       <div class="workspace-grid">
         <article class="panel"><h3>HTTP / Backend SDK</h3><div class="button-row"><button id="backend-health">Health</button><button id="backend-env">环境变量存在性</button></div>
           <label class="check-label"><input id="backend-writes" type="checkbox">允许本次手动后端调用产生副作用</label>
-          <p class="hint">聊天、结构化执行、停止 run、connector.invoke 需要打开此开关。只读自检不会使用它。</p>
-          <p class="hint">此处仅提供受管后端已实现的方法；文件选择、登录、图片生成、预览和另存为使用前端入口。</p><label for="backend-action">Action</label><select id="backend-action"></select><p id="backend-readiness" class="hint" role="status"></p>
-          <label for="backend-args">参数 JSON</label><textarea id="backend-args" class="code-input" rows="5">{}</textarea>
+          <p class="hint">仅手动写操作需要启用。</p>
+          <p class="hint">原生界面操作使用前端入口。</p><label for="backend-action">Action</label><select id="backend-action"></select><p id="backend-readiness" class="hint" role="status"></p>
+          <label for="backend-args">参数 JSON</label><textarea id="backend-args" class="code-input" rows="3">{}</textarea>
           <div class="button-row"><button id="backend-call" class="primary">调用后端</button><button id="backend-cancel">取消请求</button></div><pre id="backend-result" class="output" aria-live="polite">等待调用</pre>
         </article>
         <article class="panel"><div class="panel-heading"><h3>WebSocket 回声</h3><span id="ws-state" class="badge">已关闭</span></div><p class="hint">通过 gateway 的 /api/ws 验证连接、文本回声、关闭。上限 64 KiB，仅支持完整文本帧。</p>
-          <label for="ws-message">消息</label><textarea id="ws-message" rows="4">Hello from Bridge Lab</textarea>
+          <label for="ws-message">消息</label><textarea id="ws-message" rows="3">Hello from Bridge Lab</textarea>
           <div class="button-row"><button id="ws-connect">连接</button><button id="ws-send" class="primary">发送</button><button id="ws-close">关闭</button></div><pre id="ws-result" class="output" aria-live="polite">等待连接</pre>
         </article>
       </div>
     </section>
-    <footer class="page-footer"><span>BRIDGE LAB / ZENMIND DESKTOP AUDITOR</span><span>真实调用 · 明确结果 · 可导出证据</span></footer>
+    <footer class="page-footer"><span>Bridge Lab</span><span role="status"><i class="connection-dot" aria-hidden="true"></i><span id="connection">正在检测 Desktop…</span></span></footer>
   </main>
-<dialog id="menu-help-dialog" aria-labelledby="menu-help-title"><div class="bridge-help-header"><h2 id="menu-help-title"></h2><button id="menu-help-close" aria-label="关闭 bridge 说明">关闭</button></div><div id="menu-help-body"></div></dialog>
+<dialog id="menu-help-dialog" aria-labelledby="menu-help-title"><div class="bridge-help-header"><h2 id="menu-help-title"></h2><button id="menu-help-close" aria-label="关闭 bridge 说明">关闭</button></div><p id="menu-help-intro" class="hint"></p><div id="menu-help-body" class="bridge-help-layout"><aside id="menu-help-list" class="bridge-help-list" aria-label="Bridge 函数列表"></aside><section id="menu-help-detail" class="bridge-help-detail" aria-label="Bridge 函数详情" tabindex="0"></section></div></dialog>
 </body>
 </html>

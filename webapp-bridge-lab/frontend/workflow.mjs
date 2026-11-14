@@ -80,24 +80,39 @@ export class Workflow {
   report() { return [...this.chats.values()].map(({ revision, ...chat }) => chat); }
 }
 
-export const BACKEND_METHODS = new Set(['assistant.agents.list', 'assistant.upload', 'assistant.resource.read', 'assistant.steer', 'assistant.send', 'assistant.interrupt', 'assistant.submit', 'assistant.chat', 'assistant.execute', 'assistant.subscribe', 'assistant.stop',
-  'connector.list', 'connector.describe', 'connector.invoke', 'skill.list', 'skill.describe', 'artifact.list', 'artifact.get', 'artifact.read',
+export const BACKEND_METHODS = new Set(['agent.list', 'agent.upload', 'agent.resource.read', 'agent.steer', 'agent.send', 'agent.interrupt', 'agent.submit', 'agent.query', 'agent.execute', 'agent.observe',
+  'connector.list', 'connector.describe', 'connector.invoke', 'mcp.invoke', 'skill.list', 'skill.describe', 'artifact.list', 'artifact.get', 'artifact.read',
   'kanban.boards.list', 'kanban.issues.list', 'kanban.issues.get']);
-export const WRITES = new Set(['assistant.upload', 'assistant.resource.read', 'assistant.steer', 'assistant.send', 'assistant.interrupt', 'assistant.submit', 'assistant.chat', 'assistant.execute', 'assistant.subscribe', 'assistant.stop', 'connector.invoke']);
+export const WRITES = new Set(['agent.upload', 'agent.resource.read', 'agent.steer', 'agent.send', 'agent.interrupt', 'agent.submit', 'agent.query', 'agent.execute', 'agent.observe', 'connector.invoke', 'mcp.invoke']);
+
+export function validateMcpInput(input) {
+  const invalid = message => { throw problem('invalid_args', message); };
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['url', 'toolName', 'arguments', 'auth'].includes(key))) invalid('MCP 仅接受 url、toolName、arguments 和可选 auth，不能传 token、headers 或账号。');
+  if (typeof input.url !== 'string' || !input.url.trim() || input.url.length > 8192) invalid('请填写真实的远程 MCP URL，无需安装或选择连接器。');
+  let url; try { url = new URL(input.url); } catch { invalid('MCP URL 必须是有效的 HTTP(S) 地址。'); }
+  if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password || url.hash) invalid('MCP URL 不能包含用户凭据或片段，仅支持 HTTP(S)。');
+  if (input.auth !== undefined && !['sso', 'none'].includes(input.auth)) invalid('auth 仅支持 sso 或 none，省略时为 sso。');
+  if (input.auth !== 'none' && url.protocol !== 'https:') invalid('SSO 模式必须使用 HTTPS；无认证测试可显式使用 auth:none。');
+  if (typeof input.toolName !== 'string' || !input.toolName.trim() || input.toolName.length > 256) invalid('请填写服务实际提供的工具名；不要求先调用 connector.describe。');
+  if (!input.arguments || typeof input.arguments !== 'object' || Array.isArray(input.arguments)) invalid('arguments 必须是 JSON 对象。');
+  return input;
+}
 
 export function validateResult(path, value, args) {
   const invalid = message => { throw problem('invalid_response', path + '：' + message); };
   if (!['auth.isAvailable', 'desktop.capabilities.has'].includes(path) && (!value || typeof value !== 'object' || Array.isArray(value))) invalid('必须返回实际结果对象，不能用 null 或缺失值代替');
-  if (path === 'assistant.agents.list') {
+  if (path === 'agent.list') {
     if (!Array.isArray(value.items) || value.items.some(item => !nonempty(item.agentKey) || !nonempty(item.name)) || !nonempty(value.defaultAgentKey)) invalid('缺少真实智能体列表或默认智能体');
-  } else if (path === 'assistant.upload') {
+  } else if (path === 'agent.upload') {
     if (!nonempty(value.chatId) || !nonempty(value.upload?.id) || !nonempty(value.upload?.name)) invalid('缺少上传 Chat 或文件标识');
-  } else if (path === 'assistant.chat') {
+  } else if (path === 'agent.query') {
     if (!nonempty(value?.chatId) || !nonempty(value?.runId)) invalid('缺少真实 chatId / runId');
     if (args.background ? value.accepted !== true : !nonempty(value.text)) invalid('缺少聊天接受标识或实际回复');
-  } else if (path === 'assistant.execute') {
+  } else if (path === 'agent.execute') {
     if (!nonempty(value?.chatId) || !['success', 'failure'].includes(value.status)) invalid('执行结果缺少 Chat 或状态');
     if (value.status === 'success' ? !Object.hasOwn(value, 'output') : !nonempty(value.reason)) invalid('执行结果缺少 output 或失败原因');
+  } else if (path === 'mcp.invoke') {
+    if (!value.mcp || typeof value.mcp !== 'object' || Array.isArray(value.mcp) || !Array.isArray(value.mcp.content) || (value.mcp.isError !== undefined && typeof value.mcp.isError !== 'boolean')) invalid('缺少原生 MCP 工具结果或 content 数组');
   } else if (['connector.list', 'skill.list', 'artifact.list', 'kanban.boards.list', 'kanban.issues.list'].includes(path)) {
     if (!Array.isArray(value?.items)) invalid('缺少 items 数组，不能假定为空列表');
     const key = path === 'connector.list' ? 'connectorId' : path === 'skill.list' ? 'skillId' : path === 'artifact.list' ? 'artifactId' : 'id';
@@ -109,7 +124,7 @@ export function validateResult(path, value, args) {
   else if (path === 'skill.describe' && value?.skillId !== args.skillId) invalid('技能与请求不一致');
   else if (path === 'kanban.issues.get' && value?.issue?.id !== args.issueId) invalid('问题与请求不一致');
   else if (path === 'artifact.read' && !Number.isSafeInteger(value?.byteLength)) invalid('没有读取到合法的文件字节数');
-  else if (path === 'assistant.stop' && value?.stopped !== true) invalid('宿主没有确认已停止');
+  else if (path === 'agent.interrupt' && value?.stopped !== true) invalid('宿主没有确认已停止');
   else if (path === 'desktop.capabilities.list' && !Array.isArray(value?.capabilities)) invalid('缺少能力数组');
   else if (['auth.isAvailable', 'desktop.capabilities.has'].includes(path) && typeof value !== 'boolean') invalid('必须返回布尔值');
   else if (['desktop.theme.get', 'desktop.theme.set'].includes(path) && (!['light', 'dark', 'system'].includes(value?.themeMode) || !['light', 'dark'].includes(value?.resolvedTheme))) invalid('主题状态不合法');
@@ -128,7 +143,5 @@ export function validateResult(path, value, args) {
   else if (path === 'desktop.authenticateConnector' && !['authorized', 'cancelled', 'failed'].includes(value.status)) invalid('连接器登录没有返回有效终态');
   else if (path === 'artifact.open' && value.opened !== true) invalid('宿主没有确认预览');
   else if (path === 'artifact.saveAs' && value.saved !== true && value.cancelled !== true) invalid('宿主没有确认保存或取消');
-  else if (path === 'assistant.image' && (value.requestId !== args.requestId || !Array.isArray(value.images) || !value.images.length)) invalid('图像响应缺少与本次请求对应的结果');
-  else if (path === 'assistant.image.cancel' && (value.requestId !== args || typeof value.cancelled !== 'boolean')) invalid('图像取消回执与请求不一致');
   return value;
 }

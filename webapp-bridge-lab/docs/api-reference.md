@@ -1,19 +1,18 @@
 # WebApp Bridge API 参考与验收说明
 
-本文供测试人员和外部开发者共同使用。接口快照来自 **CuteJ / ZenMind Desktop v0.5.42，2026-11-09** 对应的公开 WebApp SDK：8 个命名空间、64 个可调用方法，其中 43 个已实现、21 个预留。清单包括函数属性 `assistant.image.cancel`；顶层 `createBackendClient` 与 `DesktopBridgeError` 属于工具导出，不计入64项。
 
-运行时以当前页面从 `/__desktop/bridge.js` 加载的模块、方法是否存在及 `desktop.capabilities.list()` 为准。旧宿主可能没有 `assistant.execute`。出现缺失应标记“当前宿主不支持”，不要改用任意 Desktop Action 或静默回退到 chat。
+运行时以当前页面从 `/__desktop/bridge.js` 加载的模块、方法是否存在及 `desktop.capabilities.list()` 为准。旧宿主可能没有 `agent.execute`。出现缺失应标记“当前宿主不支持”，不要改用任意 Desktop Action 或静默回退到 chat。
 
 ## 最小接入
 
 浏览器示例使用 ES Module，例如 `<script type="module">`。不要硬编码本机端口；使用 gateway 同源模块。安装已授予公开 WebApp 能力，新应用不需要先声明旧 desktopBridge 字段或调用 requestAccess。
 
 ```js
-import { desktop, assistant, DesktopBridgeError } from '/__desktop/bridge.js';
+import { desktop, agent, DesktopBridgeError } from '/__desktop/bridge.js';
 
 const capabilities = await desktop.capabilities.list();
-const executeAvailable = typeof assistant.execute === 'function'
-  && capabilities.capabilities.some(item => item.id === 'assistant.execute'
+const executeAvailable = typeof agent.execute === 'function'
+  && capabilities.capabilities.some(item => item.id === 'agent.execute'
     && item.status === 'available' && item.declared);
 console.log({ executeAvailable });
 // available 不代表 Agent、账号、设备或业务前置条件已经满足。
@@ -32,7 +31,6 @@ const result = await client.connector.list();
 console.log({ connectorCount: result.items.length });
 ```
 
-后端只有 assistant、connector、skill、automation、kanban、artifact 六个命名空间，没有 desktop 或 auth。assistant.image、artifact.open、artifact.saveAs 在后端是 `not_implemented` stub；后端 assistant.image 没有 cancel 属性。automation 当前也都是 stub。方法表的“页面+后端”只表示真实可用的数据调用，预留方法的存在不计为支持。
 
 应用自行设计的后端测试端点必须校验访问来源与会话，不能向远程访客开放任意 SDK 转发，也不能从 HTTP 请求接收宿主 token 或任意动作名称。Desktop 官网身份和本地 Platform 身份有不同职责；本地能力不可用不应一概提示“先登录官网”。
 
@@ -58,11 +56,11 @@ chat、execute、image、connector.invoke、认证会话、登录、主题/语�
 
 ### 结构化执行
 
-assistant.execute 只接受 `{message,input?,outputSchema}`，第二参数为 `{signal?}`。它沿用宿主的用户 Agent 设置、固定 Copilot 或默认助手选择，不能传 agentKey、skillIds、references、background、accessLevel、chatId、requestId。目标必须是工具包含 result_submit 的 Native Agent；默认 helper 不一定满足。
+agent.execute 只接受 `{message,input?,outputSchema}`，第二参数为 `{signal?}`。它沿用宿主的用户 Agent 设置、固定 Copilot 或默认助手选择，不能传 agentKey、skillIds、references、background、accessLevel、chatId、requestId。目标必须是工具包含 result_submit 的 Native Agent；默认 helper 不一定满足。
 
 message 最多 12,000 个 UTF-16 code unit。outputSchema 根必须 object，序列化最多 64 KiB；完整页面请求最多 64 KiB、后端最多 256 KiB，因此 schema 还需为 message 和 input 留空间。input 和 schema 从各自根节点计数，最多64层。input 支持标准 JSON；拒绝 Blob、Date、multipart、$file、自定义 toJSON、循环、稀疏数组、非有限数和嵌套 undefined。显式 `input:undefined` 按省略处理。
 
-成功返回 `{chatId,status:'success',output}`；业务失败返回 `{chatId,status:'failure',reason}`，两者均 resolve。主进程执行期限10分钟，SDK传输期限10分15秒；全局最多8个在途执行，同应用最多2个，不排队。只用本次 AbortController 取消，不用 assistant.stop/subscribe。取消不回滚已发生的操作，接口没有调用方 requestId 去重。
+成功返回 `{chatId,status:'success',output}`；业务失败返回 `{chatId,status:'failure',reason}`，两者均 resolve。主进程执行期限10分钟，SDK传输期限10分15秒；全局最多8个在途执行，同应用最多2个，不排队。只用本次 AbortController 取消，不用 agent.interrupt/subscribe。取消不回滚已发生的操作，接口没有调用方 requestId 去重。
 
 常见异常为 assistant_agent_unsupported、assistant_agent_unavailable、approval_required、output_missing、output_invalid、assistant_timeout、assistant_result_too_large、cancelled、assistant_execute_unavailable、app_capacity_exceeded。details.executionState 可能为 not_started 或 unknown。宿主决定执行权限，应用不提供权限档位，也不要假定存在可交互审批或问答流程。
 
@@ -72,19 +70,10 @@ output 对象只证明结构化交卷，不证明外部副作用或后续步骤�
 
 | 创建方式 | 结果或事件 | 正确取消 |
 | --- | --- | --- |
-| assistant.chat({background:true}) | accepted、chatId、runId；subscribe 精简事件 | assistant.stop({runId})；订阅 signal 只停止观察 |
-| assistant.execute(input,{signal}) | success/output 或 failure/reason | 本次 controller.abort() |
-| assistant.image({requestId,...}) | images 及关联标识 | assistant.image.cancel(requestId 字符串) |
+| agent.query({background:true}) | accepted、chatId、runId；subscribe 精简事件 | agent.interrupt({runId})；订阅 signal 只停止观察 |
+| agent.execute(input,{signal}) | success/output 或 failure/reason | 本次 controller.abort() |
 
 后台 chat 事件最多256条，当前缓存最多128个 Run，保留30分钟。游标过期返回 event_cursor_expired，不能因此重新发送原 chat 请求。事件可能包含 run.accepted、run.start、text.delta、run.complete、run.error、run.interrupted、artifact.publish/published、run.finished、run.failed、subscription.failed；它们是精简状态，不含完整工具参数/结果。终态应结合事件 type/reason 解释。
-
-### 图片
-
-operation 支持 generate、imageToImage、inpaint、outpaint、removeObject、replaceBackground、removeBackground、enhance、repairSelection。除 generate 外都需 source Blob；inpaint/removeObject/repairSelection 还需 mask PNG Blob。generate/imageToImage/inpaint/outpaint/replaceBackground 必须有 prompt。
-
-requestId 为8–128位字母数字下划线或连字符；prompt/negativePrompt 各最多4000字符。width/height 各64–16384且都是16倍数，总像素不超过1亿；count 为1–4整数，strength 为0–1，seed 为0–2147483647整数，preserveComposition 必须布尔，edgeMode 必须 strict 或 soft。这些数值字段需要明确传入，宿主不会替示例补齐。
-
-source 支持 PNG/JPEG/WebP，mask 只支持 PNG，各最多20 MiB。SDK 自动使用本机受限上传入口交换一次性句柄，调用者不用自行保存 uploadId 或 token。返回的 images 项含 name、mimeType、sizeBytes、sha256、dataBase64，可用 data URL 或 Blob 展示。图像 Chat 没有保证取得 artifact 归属，示例应直接处理 images，不把图像 chatId 当作通用产物授权。
 
 ### 连接器
 
@@ -96,7 +85,7 @@ CLI 输出文档约定含 invocationId、connectorId、adapter、credentialRevis
 
 ### 技能与产物
 
-最新 skill.list/describe 读取 Platform 实际技能目录的安全元数据，不要求固定 Copilot 或 manifest 引用。Skill 为 `{skillId,name,description?,agentHasSkill}`；agentHasSkill 按宿主当前选定 Agent 计算，不返回技能正文或安装路径。assistant.chat 的额外 skillIds 仍只能取 manifest 固定 Copilot 引用子集；这条限制不适用于技能目录读取。
+最新 skill.list/describe 读取 Platform 实际技能目录的安全元数据，不要求固定 Copilot 或 manifest 引用。Skill 为 `{skillId,name,description?,agentHasSkill}`；agentHasSkill 按宿主当前选定 Agent 计算，不返回技能正文或安装路径。agent.query 的额外 skillIds 仍只能取 manifest 固定 Copilot 引用子集；这条限制不适用于技能目录读取。
 
 artifact 只能读取当前应用实例通过 chat/execute 建立归属的 Chat，不能访问全局产物或其他应用的 Chat；重启应用后旧归属不自动恢复。list/get 返回 Platform 业务 DTO；read 返回 `ReadableStream<Uint8Array>`，实质是最多1 MiB有界读取后的流。saveAs 也受1 MiB限制。open/saveAs 仅本机页面可用，分别返回 `{opened:true}` 与 `{saved:true}` / `{cancelled:true}`。
 
@@ -155,12 +144,10 @@ notification 与 openExternal 每应用每分钟最多5次。剪贴板 handler �
 | `desktop.share.open` | SDK预留 | 否 | 预留 |
 | `auth.isAvailable` | 页面 | 是 | 已实现 |
 | `auth.createSession` | 页面 | 否 | 已实现 |
-| `assistant.chat` | 页面+后端 | 否 | 已实现 |
-| `assistant.execute` | 页面+后端 | 否 | 已实现 |
-| `assistant.subscribe` | 页面+后端 | 否 | 已实现 |
-| `assistant.stop` | 页面+后端 | 否 | 已实现 |
-| `assistant.image` | 页面 | 否 | 已实现 |
-| `assistant.image.cancel` | 页面 | 否 | 已实现 |
+| `agent.query` | 页面+后端 | 否 | 已实现 |
+| `agent.execute` | 页面+后端 | 否 | 已实现 |
+| `agent.observe` | 页面+后端 | 否 | 已实现 |
+| `agent.interrupt` | 页面+后端 | 否 | 已实现 |
 | `connector.list` | 页面+后端 | 是 | 已实现 |
 | `connector.describe` | 页面+后端 | 否 | 已实现 |
 | `connector.invoke` | 页面+后端 | 否 | 已实现 |
@@ -216,21 +203,21 @@ console.log(result);
 - 范围：页面；backend客户端不提供此可用能力。
 - 能力标识：无单独能力标识，按方法存在性与所属传输判断。
 - 前置条件：在 Desktop 中打开已安装并运行的本机 WebApp。
-- 输入说明：参数是能力标识字符串，例如 assistant.execute、desktop.theme；不是对象，也不一定等于 SDK 方法路径。
-- 返回与验收：返回 boolean。旧宿主没有 assistant.execute 时通常返回 false；不应据此自动回退到 chat。
+- 输入说明：参数是能力标识字符串，例如 agent.execute、desktop.theme；不是对象，也不一定等于 SDK 方法路径。
+- 返回与验收：返回 boolean。旧宿主没有 agent.execute 时通常返回 false；不应据此自动回退到 chat。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：纳入。
 
 默认输入（空标识必须换成本应用实际取得的值）：
 
 ```json
-"assistant.execute"
+"agent.execute"
 ```
 
 ```js
 import { desktop } from '/__desktop/bridge.js';
 
-const result = await desktop.capabilities.has("assistant.execute");
+const result = await desktop.capabilities.has("agent.execute");
 console.log(result);
 ```
 
@@ -1134,12 +1121,12 @@ if (!auth.isAvailable()) {
 
 文本对话、后台订阅、结构化执行与图片生成，各有独立取消方式。
 
-### assistant.chat — 发送文本对话
+### agent.query — 发送文本对话
 
 调用宿主选定Agent；支持同步结果或后台运行两种输入形态。
 
 - 范围：本机页面与受管Node后端。
-- 能力标识：`assistant.chat`
+- 能力标识：`agent.query`
 - 前置条件：应用正在运行，Agent Platform 与 Desktop 本地服务身份可用；官网登录状态不等于本地调用身份。 宿主选定的 Agent 可用；调用方不能传入 agentKey。
 - 输入说明：可传message字符串，或{message,skillIds?,background?}。message非空且≤12000 UTF-16 code unit。skillIds最多16项且只能是manifest固定Copilot声明的技能子集。不能传agentKey。
 - 返回与验收：同步返回{text,agentKey,chatId,runId}；background:true返回{accepted:true,chatId,runId}。后台accepted仅表示接受，还需订阅终态。
@@ -1156,22 +1143,22 @@ if (!auth.isAvailable()) {
 ```
 
 ```js
-import { assistant } from '/__desktop/bridge.js';
+import { agent } from '/__desktop/bridge.js';
 
-const result = await assistant.chat({
+const result = await agent.query({
   message: '请用一句话说明这是测试调用，不要调用任何外部工具。',
   background: false
 });
 console.log(result.text, result.chatId, result.runId);
-// 字符串简写同样有效：await assistant.chat('你好');
+// 字符串简写同样有效：await agent.query('你好');
 ```
 
-### assistant.execute — 结构化执行
+### agent.execute — 结构化执行
 
 按JSON Schema获得结构化交卷；业务failure与调用异常分别处理。
 
 - 范围：本机页面与受管Node后端。
-- 能力标识：`assistant.execute`
+- 能力标识：`agent.execute`
 - 前置条件：应用正在运行，Agent Platform 与 Desktop 本地服务身份可用；官网登录状态不等于本地调用身份。 宿主选定的 Agent 可用；调用方不能传入 agentKey。 该Agent必须是有效工具含result_submit的Native Agent；默认helper未必满足。旧宿主可能根本没有此SDK方法。
 - 输入说明：只允许{message,input?,outputSchema}，第二参数为{signal?}。schema根必须object。input是标准JSON，不支持Blob、$file、Date、循环或非有限数。不能传agentKey/skillIds/background/accessLevel/requestId。
 - 返回与验收：返回{chatId,status:'success',output}或{chatId,status:'failure',reason}；failure正常resolve。异常包括assistant_agent_unsupported、output_missing/output_invalid、approval_required、assistant_timeout、cancelled。
@@ -1202,7 +1189,7 @@ console.log(result.text, result.chatId, result.runId);
 ```
 
 ```js
-import { assistant, DesktopBridgeError } from '/__desktop/bridge.js';
+import { agent, DesktopBridgeError } from '/__desktop/bridge.js';
 
 const controller = new AbortController();
 const cancel = document.createElement('button');
@@ -1210,7 +1197,7 @@ cancel.textContent = '取消本次执行';
 cancel.onclick = () => controller.abort();
 document.body.append(cancel);
 try {
-  const result = await assistant.execute({
+  const result = await agent.execute({
     message: '只从输入提取金额，不调用外部工具；无法识别时提交 failure。',
     input: { text: '订单总额 128 元' },
     outputSchema: { type: 'object', properties: { amount: { type: 'number' } }, required: ['amount'], additionalProperties: false }
@@ -1223,12 +1210,12 @@ try {
 } finally { cancel.remove(); }
 ```
 
-### assistant.subscribe — 订阅后台对话
+### agent.observe — 订阅后台对话
 
 从指定游标读取当前应用后台chat的精简事件，直到终态或主动解除订阅。
 
 - 范围：本机页面与受管Node后端。
-- 能力标识：`assistant.chat`
+- 能力标识：`agent.query`
 - 前置条件：本应用当前实例已启动后台chat，且Run仍在有界缓存内（最多256事件，保留30分钟）。
 - 输入说明：使用chat({background:true})返回的runId；cursor非负整数，默认0。第二参数{signal}取消订阅。不能订阅execute或image的Run。
 - 返回与验收：异步迭代{cursor,type,text?,reason?}；可能有text.delta、run.finished等。游标过期event_cursor_expired；解除订阅不会停止Agent。
@@ -1245,7 +1232,7 @@ try {
 ```
 
 ```js
-import { assistant } from '/__desktop/bridge.js';
+import { agent } from '/__desktop/bridge.js';
 
 const runId = 'replace-with-this-app-background-run-id';
 const controller = new AbortController();
@@ -1254,21 +1241,21 @@ stopWatching.textContent = '停止订阅';
 stopWatching.onclick = () => controller.abort();
 document.body.append(stopWatching);
 try {
-  for await (const event of assistant.subscribe({ runId, cursor: 0 }, { signal: controller.signal })) {
+  for await (const event of agent.observe({ runId, cursor: 0 }, { signal: controller.signal })) {
     console.log(event);
   }
 } catch (error) {
   if (!controller.signal.aborted) throw error;
 } finally { stopWatching.remove(); }
-// 这只解除订阅。停止Agent需用户另行调用assistant.stop({runId})。
+// 这只解除订阅。停止Agent需用户另行调用agent.interrupt({runId})。
 ```
 
-### assistant.stop — 停止后台对话
+### agent.interrupt — 停止后台对话
 
 停止本应用通过chat后台模式建立的运行。
 
 - 范围：本机页面与受管Node后端。
-- 能力标识：`assistant.chat`
+- 能力标识：`agent.query`
 - 前置条件：先用chat({background:true})创建运行并保存runId；不用于execute或image。
 - 输入说明：传{runId}；必须是本应用当前实例的后台chat运行标识。
 - 返回与验收：返回{stopped:true}；不属于本应用或缓存失效时app_grant_required，停止失败assistant_stop_failed。
@@ -1284,88 +1271,11 @@ try {
 ```
 
 ```js
-import { assistant } from '/__desktop/bridge.js';
+import { agent } from '/__desktop/bridge.js';
 
-const result = await assistant.stop({
+const result = await agent.interrupt({
   "runId": ""
 });
-console.log(result);
-```
-
-### assistant.image — 生成或编辑图片
-
-通过固定Zenmi图片适配器生成图片，或上传原图与可选蒙版后编辑。
-
-- 范围：页面；backend客户端不提供此可用能力。
-- 能力标识：`assistant.image`
-- 前置条件：本机页面、Platform与固定zenmi图像Agent可用。非generate操作需原图；inpaint/removeObject/repairSelection还需PNG蒙版。每文件≤20MiB。
-- 输入说明：width/height为64–16384且16倍数，总像素≤1亿；count 1–4，strength 0–1，seed 0–2147483647，preserveComposition布尔，edgeMode strict/soft。编辑时UI另注入source:Blob和mask:Blob，不把它们写成JSON路径。
-- 返回与验收：返回{provider:'desktop-zenmi',agentKey:'zenmi',requestId,runId,chatId,images:[{name,mimeType,sizeBytes,sha256,dataBase64}]}。失败可能invalid_args、image_upload_missing、selection_required、request_conflict、assistant_image_failed。
-- 影响：生成或编辑图片并消耗模型。编辑会先把用户选定的原图/蒙版上传到本机宿主的一次性入口。
-- 自动只读自检：不纳入；由用户选择或单独触发。
-
-默认输入（空标识必须换成本应用实际取得的值）：
-
-```json
-{
-  "requestId": "bridge_lab_image_001",
-  "operation": "generate",
-  "prompt": "白色背景上一枚蓝色圆形图标，无文字。",
-  "negativePrompt": "",
-  "width": 512,
-  "height": 512,
-  "count": 1,
-  "strength": 0.5,
-  "seed": 0,
-  "preserveComposition": true,
-  "edgeMode": "soft"
-}
-```
-
-```js
-import { assistant } from '/__desktop/bridge.js';
-
-const requestId = 'image_' + crypto.randomUUID().replaceAll('-', '');
-const cancel = document.createElement('button');
-cancel.textContent = '取消图片请求';
-cancel.onclick = async () => console.log(await assistant.image.cancel(requestId));
-document.body.append(cancel);
-try {
-  const result = await assistant.image({
-    requestId, operation: 'generate', prompt: '白色背景上一枚蓝色圆形图标，无文字。', negativePrompt: '',
-    width: 512, height: 512, count: 1, strength: 0.5, seed: 0, preserveComposition: true, edgeMode: 'soft'
-  });
-  for (const item of result.images) {
-    const image = document.createElement('img');
-    image.alt = item.name;
-    image.src = `data:${item.mimeType};base64,${item.dataBase64}`;
-    document.body.append(image);
-  }
-} finally { cancel.remove(); }
-```
-
-### assistant.image.cancel — 取消图片请求
-
-按requestId取消当前应用拥有的活动图片请求。
-
-- 范围：页面；backend客户端不提供此可用能力。
-- 能力标识：`assistant.image`
-- 前置条件：本机页面；requestId为8–128位字母数字下划线或连字符。后端SDK没有此属性。
-- 输入说明：参数直接传requestId字符串，必须匹配本次assistant.image输入；不要传{requestId}或runId。
-- 返回与验收：返回{requestId,cancelled:true}；无活动请求时cancelled:false；可能assistant_cancel_failed。false不表示发生了取消。
-- 影响：中断匹配的图片生成运行；已经发生的操作不会自动回滚。
-- 自动只读自检：不纳入；由用户选择或单独触发。
-
-默认输入（空标识必须换成本应用实际取得的值）：
-
-```json
-"bridge_lab_image_001"
-```
-
-```js
-import { assistant } from '/__desktop/bridge.js';
-
-const result = await assistant.image.cancel("bridge_lab_image_001");
 console.log(result);
 ```
 
@@ -1522,7 +1432,7 @@ console.log(result);
 
 - 范围：本机页面与受管Node后端。
 - 能力标识：`artifact.read`
-- 前置条件：先由本应用当前实例通过 assistant.chat 或 assistant.execute 创建 Chat，再取得真实已发布的 artifactId。应用重启后旧 Chat 归属不会自动恢复；图片请求返回的 Chat 不保证取得此归属。
+- 前置条件：先由本应用当前实例通过 agent.query 或 agent.execute 创建 Chat，再取得真实已发布的 artifactId。应用重启后旧 Chat 归属不会自动恢复；图片请求返回的 Chat 不保证取得此归属。
 - 输入说明：{chatId,runId?,cursor?,limit?}。分页字段由Platform产物契约处理；不能当作全局产物列表。
 - 返回与验收：返回Platform产物列表DTO，读取实际items；没有产物时空列表正常。Chat不属于本实例时app_grant_required。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
@@ -1553,7 +1463,7 @@ console.log(result);
 
 - 范围：本机页面与受管Node后端。
 - 能力标识：`artifact.read`
-- 前置条件：先由本应用当前实例通过 assistant.chat 或 assistant.execute 创建 Chat，再取得真实已发布的 artifactId。应用重启后旧 Chat 归属不会自动恢复；图片请求返回的 Chat 不保证取得此归属。
+- 前置条件：先由本应用当前实例通过 agent.query 或 agent.execute 创建 Chat，再取得真实已发布的 artifactId。应用重启后旧 Chat 归属不会自动恢复；图片请求返回的 Chat 不保证取得此归属。
 - 输入说明：填写本应用当前实例拥有的 chatId 与 artifact.list 返回的 artifactId；runId 可选。不能用 @chat 路径、磁盘路径或其他应用的标识代替。
 - 返回与验收：返回Platform metadata DTO，包含产物身份与名称等实际字段；宿主不另包装为item。缺少归属为app_grant_required。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
@@ -1584,7 +1494,7 @@ console.log(result);
 
 - 范围：本机页面与受管Node后端。
 - 能力标识：`artifact.read`
-- 前置条件：先由本应用当前实例通过 assistant.chat 或 assistant.execute 创建 Chat，再取得真实已发布的 artifactId。应用重启后旧 Chat 归属不会自动恢复；图片请求返回的 Chat 不保证取得此归属。
+- 前置条件：先由本应用当前实例通过 agent.query 或 agent.execute 创建 Chat，再取得真实已发布的 artifactId。应用重启后旧 Chat 归属不会自动恢复；图片请求返回的 Chat 不保证取得此归属。
 - 输入说明：填写本应用当前实例拥有的 chatId 与 artifact.list 返回的 artifactId；runId 可选。不能用 @chat 路径、磁盘路径或其他应用的标识代替。
 - 返回与验收：返回ReadableStream<Uint8Array>，最多1MiB，超限artifact_too_large；不是dataBase64对象，也不是贯穿Platform的网络流。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
@@ -1614,7 +1524,7 @@ console.log({ byteLength: bytes.byteLength });
 
 - 范围：页面；backend客户端不提供此可用能力。
 - 能力标识：`artifact.present`
-- 前置条件：先由本应用当前实例通过 assistant.chat 或 assistant.execute 创建 Chat，再取得真实已发布的 artifactId。应用重启后旧 Chat 归属不会自动恢复；图片请求返回的 Chat 不保证取得此归属。
+- 前置条件：先由本应用当前实例通过 agent.query 或 agent.execute 创建 Chat，再取得真实已发布的 artifactId。应用重启后旧 Chat 归属不会自动恢复；图片请求返回的 Chat 不保证取得此归属。
 - 输入说明：填写本应用当前实例拥有的 chatId 与 artifact.list 返回的 artifactId；runId 可选。不能用 @chat 路径、磁盘路径或其他应用的标识代替。
 - 返回与验收：返回{opened:true}；需要人工确认真实预览。可能artifact_not_found、artifact_ambiguous、artifact_preview_unavailable。
 - 影响：打开或激活Desktop产物预览界面，改变当前展示。
@@ -1645,7 +1555,7 @@ console.log(result);
 
 - 范围：页面；backend客户端不提供此可用能力。
 - 能力标识：`artifact.present`
-- 前置条件：先由本应用当前实例通过 assistant.chat 或 assistant.execute 创建 Chat，再取得真实已发布的 artifactId。应用重启后旧 Chat 归属不会自动恢复；图片请求返回的 Chat 不保证取得此归属。
+- 前置条件：先由本应用当前实例通过 agent.query 或 agent.execute 创建 Chat，再取得真实已发布的 artifactId。应用重启后旧 Chat 归属不会自动恢复；图片请求返回的 Chat 不保证取得此归属。
 - 输入说明：填写本应用当前实例拥有的 chatId 与 artifact.list 返回的 artifactId；runId 可选。不能用 @chat 路径、磁盘路径或其他应用的标识代替。
 - 返回与验收：返回{saved:true}或{cancelled:true}（两个l）；最多1MiB。不会返回绝对保存路径。
 - 影响：打开系统另存对话框并写入用户选定的文件，可能覆盖用户确认的已有文件。
@@ -2049,11 +1959,33 @@ await desktop.copilot.close();
 页面禁用 Copilot 时 open 返回 `copilot_disabled`；应用不在主工作区前台时返回 `webapp_ui_unavailable`。后端、局域网、发布页面不可用。仅手动调用，回执记为待观察，需确认界面实际变化。
 
 
-新增 Platform 桥：`assistant.upload({file: Blob, name?, chatId?}, {signal?})`（单文件 64 MiB，省略 chatId 时由 Platform 创建并返回 canonical chatId；指定已有 chatId 则向该 Chat 追加文件，返回安全 upload 元数据）；聊天可带 `chatId + uploadIds` 引用同实例上传，句柄有效 30 分钟。`assistant.resource.read({chatId,file},{signal?})` 返回有界字节流（16 MiB），file 是 Chat 相对路径，不接受 URL 或主机路径。已发布产物继续使用 artifact 接口。
+新增 Platform 桥：`agent.upload({file: Blob, name?, chatId?}, {signal?})`（单文件 64 MiB，省略 chatId 时由 Platform 创建并返回 canonical chatId；指定已有 chatId 则向该 Chat 追加文件，返回安全 upload 元数据）；聊天可带 `chatId + uploadIds` 引用同实例上传，句柄有效 30 分钟。`agent.resource.read({chatId,file},{signal?})` 返回有界字节流（16 MiB），file 是 Chat 相对路径，不接受 URL 或主机路径。已发布产物继续使用 artifact 接口。
 
-`assistant.steer({runId,message,requestId?,steerId?})`、`assistant.send({runId,message,requestId?})`、`assistant.submit({runId,awaitingId,submitId?,param?|params?})` 仅操作本实例的后台 Run。send 返回 mailbox 回执，不代表任务完成；新回执 Run 不自动取得订阅资格。`assistant.interrupt({runId})` 等同 stop。所有控制使用固定根 Agent 和 Primary 通道。
+`agent.steer({runId,message,requestId?,steerId?})`、`agent.send({runId,message,requestId?})`、`agent.submit({runId,awaitingId,submitId?,param?|params?})` 仅操作本实例的后台 Run。send 返回 mailbox 回执，不代表任务完成；新回执 Run 不自动取得订阅资格。`agent.interrupt({runId})` 等同 stop。所有控制使用固定根 Agent 和 Primary 通道。
 
 新增卡片均为手动调用。Lab 上传卡片用 text 生成真实文本 Blob，方便前后端使用相同样本；业务 SDK 直接接受 Blob。resource 测试页保持 1 MiB 展示限额，宿主支持 16 MiB。
 
 
-智能体选择（Desktop）：`assistant.agents.list()` 返回 `{items:[{agentKey,name,role}],defaultAgentKey}`。聊天、execute、upload 和 skill.list/describe 可传可选 agentKey；省略时沿用宿主用户配置、固定 Copilot、默认助手的既有选择规则，显式指定必须来自当前可用列表。Lab 下拉框选择用于前后端的新请求，已有 Run 的控制 owner 不变。智能体缺少 result_submit 时 execute 如实失败，不自动换智能体。该能力尚未在 Compose 托管桥实现。
+智能体选择（Desktop）：`agent.list()` 返回 `{items:[{agentKey,name,role}],defaultAgentKey}`。聊天、execute、upload 和 skill.list/describe 可传可选 agentKey；省略时沿用宿主用户配置、固定 Copilot、默认助手的既有选择规则，显式指定必须来自当前可用列表。Lab 下拉框选择用于前后端的新请求，已有 Run 的控制 owner 不变。智能体缺少 result_submit 时 execute 如实失败，不自动换智能体。该能力尚未在 Compose 托管桥实现。
+
+
+## 免安装远程 MCP：mcp.invoke
+
+在「03 连接器」编辑独立卡片，或在后端通道选择同名方法。无需连接器 ID、安装或 describe，也不使用 Agent。只读自检将其列为手动项，不会执行。
+
+```js
+import { mcp } from '/__desktop/bridge.js';
+const { mcp: result } = await mcp.invoke({
+  url: 'https://example.com/mcp',
+  toolName: 'search',
+  arguments: { query: '关键词' },
+  auth: 'sso'
+}, { signal: controller.signal });
+if (result.isError) { /* 工具业务失败 */ }
+```
+
+受管后端使用 `createBackendClient(...).mcp.invoke(input,{signal})`，沿用现有 loopback、精确 Origin 和手动副作用开关。请求中止传给 SDK，再取消 Platform 请求；取消或超时不回滚外部副作用，不自动重试，没有连接器幂等收据。
+
+只接受 url、toolName、对象 arguments 和可选 auth。auth 默认 sso，需 HTTPS 和可用的服务端 SSO 身份；none 可 HTTP(S)，不发送 ID token。页面不能传 headers、token 或用户账号；Platform 出站注入，目标服务会收到凭据。容器部署需提供服务端身份文件。
+
+返回 `{mcp:{content,structuredContent?,isError?,...}}`，保留原生结果，不要求 CLI exitCode、连接器 ID 或 Chat。`sso_identity_unavailable` 记为条件不足，`mcp_canceled` 或主动取消记为已取消；`mcp_outcome_unknown`、`mcp_timeout` 等按真实错误展示，先核对外部执行状态再决定后续操作。

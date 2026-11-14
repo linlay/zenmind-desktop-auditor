@@ -1,18 +1,21 @@
+import { setupCompactUI, renderSkillRows } from './compact-ui.mjs';
+import { executeExample } from './demo-data.mjs';
+import { referenceFor, agentAliases } from './bridge-reference.mjs';
 import { catalog, groups, findMethod, isReservedStub, listMethods, menuBridgeInfo } from './catalog.mjs';
-import { buildReport } from './report.mjs';
+import { buildReport, redact } from './report.mjs';
 import { runSuite, withTimeout, websocketEcho, resultStatus, errorStatus } from './suite.mjs';
-import { Workflow, artifactKey, BACKEND_METHODS, WRITES, validateResult } from './workflow.mjs';
+import { Workflow, artifactKey, BACKEND_METHODS, WRITES, validateResult, validateMcpInput } from './workflow.mjs';
 
 const $ = selector => document.querySelector(selector);
 const labels = { idle: '待测试', running: '运行中', passed: '通过', failed: '失败', unavailable: '不可用', reserved: '预留符合预期', skipped: '跳过', blocked: '条件不足', cancelled: '已取消', manual: '需手动', observe: '待观察', 'business-failed': '业务失败' };
 const modes = { read: '只读自检', after: '聊天后自检', manual: '手动 · 有副作用', reserved: '预留' };
 const unavailableCodes = new Set(['bridge_unavailable', 'sdk_unavailable', 'unavailable', 'assistant_agent_unavailable', 'assistant_agent_unsupported',
-  'desktop_identity_required', 'assistant_execute_unavailable',
+  'desktop_identity_required', 'assistant_execute_unavailable', 'sso_identity_unavailable', 'mcp_unavailable', 'mcp_authority_required',
   'kanban_unavailable', 'service_unavailable', 'app_grant_required', 'connector_auth_required', 'connector_auth_expired', 'permission_denied', 'auth_fixture_unconfigured']);
 const state = { sdk: null, records: new Map(), cards: new Map(), results: {}, info: null, batch: false, batchController: null, suite: null,
   contexts: { page: {}, backend: {} }, subscriptions: new Map(), controllers: new Map(), events: [], backendResults: {}, websocket: null,
   workflow: new Workflow(), workflowBusy: false, artifactBusy: false, modelCall: null, reads: new Map(), resources: { page: {}, backend: {} }, descriptions: { page: new Map(), backend: new Map() }, imageRequestId: '' };
-const modelMethods = new Set(['assistant.chat', 'assistant.execute', 'assistant.image']);
+const modelMethods = new Set(['agent.query', 'agent.execute']);
 const readKey = args => JSON.stringify([args.chatId, args.runId, args.artifactId]);
 function printable(value) { return JSON.stringify(value, (key, entry) => entry?.encoding === 'utf-8' && typeof entry.text === 'string' && entry.text.length > 8192 ? { ...entry, text: entry.text.slice(0, 8192), displayTruncated: true } : entry, 2) ?? String(value); }
 function errorObject(error, action) { return { code: error.code || (error.name === 'AbortError' ? 'cancelled' : 'lab_error'), action: error.action || action,
@@ -52,6 +55,7 @@ function record(id, status, extra = {}) {
   if (view) {
     view.status.dataset.status = status;
     view.status.textContent = labels[status] + (entry.ms !== undefined ? ` · ${entry.ms} ms` : '') + (entry.note ? ` · ${entry.note}` : '');
+    view.output.dataset.empty=String(!('result' in extra || 'error' in extra || status==='running' || extra.ms!==undefined || status==='skipped'));
     if ('result' in extra || 'error' in extra) view.output.textContent = printable({ ...(entry.request ? { request: entry.request } : {}), ...(extra.error ? { error: extra.error } : { result: extra.result }) });
     else view.output.textContent = status === 'running' ? '正在执行…' : printable({ status, note: entry.note || labels[status] });
     view.button.disabled = status === 'running';
@@ -77,33 +81,46 @@ function emptyOption(text) { const option = node('option', '', text); option.val
 function openMenuBridgeHelp(id, title, number) {
   const dialog = $('#menu-help-dialog');
   $('#menu-help-title').textContent = number + ' ' + title + ' · Bridge 说明';
-  const body = $('#menu-help-body'); body.replaceChildren();
-  body.append(node('p', 'hint', id === 'backend' ? '仅限 Desktop 托管后端，凭据由宿主注入；原生界面与认证接口不向后端开放。' : '下方为该菜单相关的 SDK 接口与参数说明。查看说明不会调用任何接口。'));
-  for (const method of menuBridgeInfo(id)) {
-    const item = node('article', 'bridge-help-method'); item.append(node('h3', '', method.path));
-    item.append(node('p', 'hint', method.note || (method.mode === 'reserved' ? '预留接口，当前宿主尚未实现，调用返回 not_implemented。' : '使用当前应用实例身份调用，结果与错误在对应卡片展示。')));
-    if (method.parameters.length) {
-      const list = node('dl', 'bridge-help-parameters');
-      for (const param of method.parameters) list.append(node('dt', '', param.name), node('dd', '', param.description));
-      item.append(list);
-    } else item.append(node('p', 'hint', method.mode === 'reserved' ? '尚无可调用的业务参数契约。' : '不需要业务参数。'));
-    if (method.mode !== 'reserved') item.append(node('pre', 'output', printable(method.args)));
-    body.append(item);
-  }
+  $('#menu-help-intro').textContent = '选择函数查看参数与返回值，不会发起调用。';
+  const methods = menuBridgeInfo(id).map(referenceFor);
+  const list = $('#menu-help-list'); list.replaceChildren();
+  const detail = $('#menu-help-detail'); detail.replaceChildren();
+  const select = method => {
+    for (const button of list.children) { const selected=button.dataset.method===method.path;button.classList.toggle('selected',selected);button.setAttribute('aria-pressed',String(selected)); }
+    detail.scrollTop=0; detail.replaceChildren(node('h3','bridge-help-function',method.path),node('p','bridge-help-description',method.description),node('p','hint',method.scope));
+    if(method.prerequisite) detail.append(node('p','hint',method.prerequisite.replace(/调用方不能传入 agentKey。/g,'')));
+    detail.append(node('h4','','入参'));
+    if(method.parameters.length) {
+      const wrap=node('div','bridge-help-table-wrap'), table=node('table','bridge-help-table');
+      const head=node('thead'),row=node('tr');for(const text of ['参数','类型','必填 / 默认','说明']) row.append(node('th','',text));head.append(row);table.append(head);
+      const body=node('tbody');for(const param of method.parameters){ const row=node('tr');for(const text of [param.name,param.type,param.requirement+' · '+param.defaultValue,param.description])row.append(node('td','',text));body.append(row); }table.append(body);wrap.append(table);detail.append(wrap);
+    } else detail.append(node('p','hint',method.mode==='reserved'?'预留接口，尚无可调用的业务参数契约。':'无需业务入参。'));
+    if(method.mode!=='reserved') {detail.append(node('h4','','入参示例'),node('pre','output',method.path.endsWith('.upload')?' { file: /* Blob / File */, name: "example.txt", agentKey: /* 可选 */ }':printable(method.args)));}
+    detail.append(node('h4','','出参'),node('pre','output bridge-help-return',method.signature),node('p','bridge-help-description',method.output));
+    detail.append(node('h4','','错误与调用说明'),node('p','hint',method.mode==='reserved'?'预期错误为 not_implemented，不能据此判定业务能力可用。':'SDK 通常直接返回业务结果，失败抛 DesktopBridgeError，可读取 code、action、details。示例仅说明契约，不代表本次调用结果；不会自动重试有副作用的请求。'));
+  };
+  for(const method of methods){const button=node('button','bridge-help-function-item',method.path);button.type='button';button.dataset.method=method.path;button.setAttribute('aria-controls','menu-help-detail');button.onclick=()=>select(method);list.append(button);}
+  list.onkeydown=event=>{if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;event.preventDefault();const buttons=[...list.children],at=buttons.indexOf(document.activeElement);const target=event.key==='Home'?0:event.key==='End'?buttons.length-1:Math.max(0,Math.min(buttons.length-1,at+(event.key==='ArrowDown'?1:-1)));buttons[target]?.focus();buttons[target]?.click();};
+  if(methods[0])select(methods[0]);else detail.append(node('p','hint','当前菜单没有 SDK 函数。'));
   dialog.showModal();
 }
 function buildUI() {
+  const navigation=$('#navigation');let scrollTimer;
+  navigation.addEventListener('scroll',()=>{navigation.classList.add('is-scrolling');clearTimeout(scrollTimer);scrollTimer=setTimeout(()=>navigation.classList.remove('is-scrolling'),700);},{passive:true});
+  $('#suite-show-all').onchange=()=>{if(state.suite)renderSuite(state.suite);};
+  $('#execute-message').value=executeExample.message;$('#execute-input').value=printable(executeExample.input);$('#execute-schema').value=printable(executeExample.outputSchema);
   $('#menu-help-close').onclick = () => $('#menu-help-dialog').close();
   for (const [id, title, number] of groups) {
     const link = node('a', id === 'overview' ? 'active' : ''); link.href = '#' + id;
     link.append(node('span', '', number), document.createTextNode(title));
     const row = node('div', 'nav-row');
-    const help = node('button', 'nav-help', '!'); help.type = 'button'; help.dataset.menu = id;
+    const help = node('button', 'nav-help', '');help.innerHTML='<svg width=16 height=16 viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 4h10v16H7zM10 8h4M10 12h4M10 16h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'; help.type = 'button'; help.dataset.menu = id;
     help.setAttribute('aria-label', title + ' bridge 接口说明'); help.setAttribute('aria-haspopup', 'dialog');
     help.onclick = () => openMenuBridgeHelp(id, title, number);
     row.append(link, help); $('#navigation').append(row);
-    link.addEventListener('click', () => { $('#navigation .active')?.classList.remove('active'); link.classList.add('active'); });
-    if (['overview', 'workflow', 'assistant', 'backend'].includes(id)) continue;
+    link.addEventListener('click', () => { $('#navigation .active')?.classList.remove('active'); link.classList.add('active');for(const item of $('#navigation').children)item.classList.toggle('is-active',item===row); });
+    row.classList.toggle('is-active',id==='overview');
+    if (['overview', 'workflow', 'agent', 'backend'].includes(id)) continue;
     const section = node('section', 'section'); section.id = id;
     const heading = node('div', 'section-heading'); const text = node('div');
     text.append(node('span', 'eyebrow', number + ' / ' + id.toUpperCase()), node('h2', '', title)); heading.append(text);
@@ -136,14 +153,7 @@ function buildUI() {
     if (definition.note) card.append(node('p', 'hint', definition.note));
     card.append(editor);
     let source, mask, cancel;
-    if (definition.path === 'assistant.image') {
-      for (const [key, title, accept] of [['source', '源图（可选）', 'image/*'], ['mask', '蒙版（可选，PNG）', 'image/png']]) {
-        const label = node('label', '', title); const input = document.createElement('input'); input.type = 'file'; input.accept = accept;
-        label.append(input); card.append(label); if (key === 'source') source = input; else mask = input;
-        input.onchange = refreshAvailability;
-      }
-    }
-    if (definition.path === 'assistant.execute') {
+    if (['agent.execute', 'mcp.invoke'].includes(definition.path)) {
       cancel = node('button', 'danger', '取消'); cancel.disabled = true;
       cancel.onclick = () => state.controllers.get(defaultChannel(definition.path) === 'page' ? definition.path : 'backend.' + definition.path)?.abort(); footer.append(cancel);
     }
@@ -178,17 +188,10 @@ function blockReason(path, args, channel = 'page') {
   if (channel === 'backend' && !BACKEND_METHODS.has(path)) return '此方法没有后端实现，请使用前端入口。';
   if (channel === 'backend' && WRITES.has(path) && !$('#backend-writes').checked) return '请先勾选「允许本次手动后端调用产生副作用」。';
   if (modelMethods.has(path) && (state.modelCall || [...state.workflow.chats.values()].some(chat => chat.kind === 'background' && chat.status === 'running'))) return '本应用已有正在执行的模型任务，请等待结束；后台任务可先续订查看结果或显式停止，再开始下一项。';
+  if (path === 'mcp.invoke') { try { validateMcpInput(args); } catch (error) { return error.message; } }
   if (path === 'desktop.chat.open' && (typeof args?.chatId !== 'string' || !args.chatId.trim())) return '请先通过聊天或 execute 取得 Chat ID，或填写真实的历史 Chat ID。';
   if (path === 'auth.createSession') return '此测试后端尚未配置验签和会话交换，不能完成登录。可先检测 auth.isAvailable；需要成功登录时须配置真实验签服务。';
   if (path === 'desktop.requestAccess' && !['kanban.read', 'connector.execute'].includes(args?.capability)) return '此兼容接口只接受 kanban.read 或 connector.execute，其他能力无需通过它申请。';
-  if (path === 'assistant.image') {
-    const view = state.cards.get(path), source = args?.source || view?.source?.files[0], mask = args?.mask || view?.mask?.files[0];
-    if (args?.operation !== 'generate' && !source) return '此图像操作需要先选择源图。';
-    if (mask && !source) return '蒙版必须配合源图使用。';
-    if (['inpaint', 'removeObject', 'repairSelection'].includes(args?.operation) && !mask) return '局部图像操作需要先选择 PNG 蒙版。';
-    if (mask && mask.type !== 'image/png') return '蒙版必须是 PNG 文件。';
-    if (!Number.isInteger(args?.width) || !Number.isInteger(args?.height) || args.width < 64 || args.height < 64 || args.width > 16384 || args.height > 16384 || args.width * args.height > 100000000 || args.width % 16 || args.height % 16) return '图片宽高需在 64–16384 之间、均为 16 的倍数，总像素不超过 1 亿。';
-  }
   try {
     if (path.startsWith('artifact.')) {
       if (!args?.chatId) return '请先发起聊天，在关联流程中选择真实返回的 Chat。';
@@ -196,10 +199,10 @@ function blockReason(path, args, channel = 'page') {
       if (path !== 'artifact.list') state.workflow.checkArtifactArgs(args);
       if (path === 'artifact.read' && state.workflow.chat(args.chatId).items.find(item => item.artifactId === args.artifactId && (!args.runId || item.runId === args.runId))?.sizeBytes > 1048576) return '文件超过本测试页的 1 MiB 读取上限，请使用前端预览或另存为。';
     }
-    if (['assistant.subscribe', 'assistant.stop', 'assistant.interrupt', 'assistant.steer', 'assistant.send', 'assistant.submit'].includes(path)) {
+    if (['agent.observe', 'agent.interrupt', 'agent.steer', 'agent.send', 'agent.submit'].includes(path)) {
       const run = [...state.workflow.chats.values()].find(chat => chat.kind === 'background' && chat.runId === args?.runId && chat.status !== 'expired');
       if (!run) return '请先点击「后台聊天」或「生成测试产物」，同步聊天的 runId 不能用于后台运行控制。';
-      if (path === 'assistant.stop' && run.status !== 'running') return '此后台 Run 已结束，无需再次停止；可创建新的后台聊天测试停止。';
+      if (path === 'agent.interrupt' && run.status !== 'running') return '此后台 Run 已结束，无需再次停止；可创建新的后台聊天测试停止。';
     }
   } catch (error) { return error.message; }
   const cache = channel === 'page' ? state.results : state.backendResults;
@@ -216,17 +219,17 @@ function blockReason(path, args, channel = 'page') {
     if (args.adapter === 'cli' && (!Array.isArray(args.args) || args.args.some(value => typeof value !== 'string') || ['component', 'toolName', 'arguments'].some(key => key in args))) return 'CLI 仅使用字符串数组 args，不混入 MCP 的 component / toolName / arguments。';
     if (args.adapter === 'mcp' && (!description.components?.includes(args.component) || !args.toolName || !args.arguments)) return '请使用详情中实际存在的 MCP component，并填写 toolName 与 arguments。';
   }
-  if (path === 'assistant.image.cancel' && (!state.imageRequestId || args !== state.imageRequestId)) return '请先发起图像生成，取消只对当前尚未完成的请求有效。';
   return '';
 }
 function refreshAvailability() {
-  $('#assistant-agent').disabled = state.batch || state.workflowBusy || Boolean(state.modelCall) || state.controllers.has('execute');
+  $('#chat-agent').disabled = state.batch || state.workflowBusy || state.modelCall?.path==='agent.query';
+  $('#execute-agent').disabled = state.batch || state.modelCall?.path==='agent.execute' || state.controllers.has('execute');
   for (const def of catalog) {
     const view = state.cards.get(def.path); if (!view) continue;
     const channel = defaultChannel(def.path), id = channel === 'page' ? def.path : 'backend.' + def.path;
     let reason = ''; try { reason = blockReason(def.path, methodArgs(def, channel), channel); } catch { reason = '参数不是合法 JSON，请先修正。'; }
     view.prerequisite.textContent = reason || (def.mode === 'reserved' ? '该按钮只检测预留状态，不执行业务。' : `前置条件已满足 · ${channel === 'page' ? '前端 SDK' : '后端 SDK'}`);
-    view.prepare.hidden = !reason || def.mode === 'reserved';
+    view.prepare.hidden = !reason || def.mode === 'reserved' || def.path === 'mcp.invoke';
     view.button.disabled = state.batch || !!reason || state.records.get(id)?.status === 'running';
   }
   $('#stop-tests').disabled = !state.batchController;
@@ -240,17 +243,17 @@ function refreshAvailability() {
     $('#' + group + '-load').textContent = loading ? '加载中…' : '1 · 加载列表';
   }
   for (const id of ['chat-sync', 'chat-background', 'execute-run', 'prepare-artifacts']) {
-    const path = id === 'execute-run' ? 'assistant.execute' : 'assistant.chat';
+    const path = id === 'execute-run' ? 'agent.execute' : 'agent.query';
     const busy = id === 'execute-run' ? state.controllers.has('execute') : state.records.get('chat.' + currentChannel())?.status === 'running';
     $('#' + id).disabled = state.batch || !!blockReason(path, {}, currentChannel()) || busy || state.workflowBusy;
   }
   const context = state.contexts[currentChannel()];
-  $('#subscribe-run').disabled = !!blockReason('assistant.subscribe', { runId: context.runId }, currentChannel());
-  $('#stop-run').disabled = !!blockReason('assistant.stop', { runId: context.runId }, currentChannel());
+  $('#subscribe-run').disabled = !!blockReason('agent.observe', { runId: context.runId }, currentChannel());
+  $('#stop-run').disabled = !!blockReason('agent.interrupt', { runId: context.runId }, currentChannel());
   $('#abort-subscription').disabled = !state.subscriptions.has(currentChannel());
   $('#workflow-unsubscribe').disabled = !state.workflowBusy || !state.subscriptions.has(currentChannel());
   $('#execute-cancel').disabled = !state.controllers.has('execute');
-  for (const id of ['chat-history', 'execute-history']) { const path = id === 'chat-history' ? 'assistant.chat' : 'assistant.execute'; const cache = currentChannel() === 'page' ? state.results : state.backendResults; $('#' + id).disabled = state.batch || !cache[path]?.chatId || !findMethod(state.sdk, 'desktop.chat.open'); }
+  for (const id of ['chat-history', 'execute-history']) { const path = id === 'chat-history' ? 'agent.query' : 'agent.execute'; const cache = currentChannel() === 'page' ? state.results : state.backendResults; $('#' + id).disabled = state.batch || !cache[path]?.chatId || !findMethod(state.sdk, 'desktop.chat.open'); }
   if (state.batch) for (const id of ['connector-describe', 'skill-describe', 'kanban-describe', 'artifact-inspect', 'artifact-preview', 'artifact-save', 'artifact-to-execute', 'run-artifacts', 'refresh-artifacts', 'more-artifacts', 'agent-channel']) $('#' + id).disabled = true;
   else $('#agent-channel').disabled = state.workflowBusy;
   const socket = state.websocket;
@@ -298,13 +301,13 @@ async function prepareFor(path) {
     if (path === 'connector.invoke') await runDescriptor(catalog.find(def => def.path === 'connector.describe'), { channel });
     return;
   }
-  $(path.startsWith('assistant.') ? '#assistant' : '#overview').scrollIntoView({ behavior: 'smooth' });
+  $(path.startsWith('agent.') ? '#agent' : '#overview').scrollIntoView({ behavior: 'smooth' });
 }
 function artifactExecuteDraft() {
   const source = state.workflow.artifactArgs(), evidence = state.reads.get(readKey(source));
   if (!evidence || evidence.revision !== state.workflow.chat(source.chatId).revision || evidence.complete !== true || evidence.encoding !== 'utf-8' || typeof evidence.text !== 'string' || evidence.text.includes('\0') || new TextEncoder().encode(evidence.text).length !== evidence.byteLength) throw localError('complete_text_required', '请先完整读取当前清单中的 UTF-8 文本。');
   const args = { message: '从 input.text 的实际内容提取总金额。使用 result_submit 提交符合 outputSchema 的结果；无法确定时提交 failure，不能编造金额。', input: { source, text: evidence.text }, outputSchema: { type: 'object', properties: { amount: { type: 'number' } }, required: ['amount'], additionalProperties: false } };
-  if (new TextEncoder().encode(JSON.stringify({ action: 'assistant.execute', args })).length > (currentChannel() === 'page' ? 65536 : 262144)) throw localError('execute_input_too_large', '完整文本超过当前通道请求上限，请选择更小产物；不会截断正文。');
+  if (new TextEncoder().encode(JSON.stringify({ action: 'agent.execute', args })).length > (currentChannel() === 'page' ? 65536 : 262144)) throw localError('execute_input_too_large', '完整文本超过当前通道请求上限，请选择更小产物；不会截断正文。');
   return args;
 }
 function renderWorkflow() {
@@ -335,11 +338,9 @@ function autoArgs(def, channel = 'page') {
     if ('chatId' in args) args.chatId = state.workflow.selectedChatId;
     if ('runId' in args) args.runId = context.runId || '';
     if ('artifactId' in args) { try { Object.assign(args, state.workflow.artifactArgs()); } catch { args.artifactId = ''; delete args.runId; } }
-    if (def.path === 'assistant.resource.read' && cache['assistant.upload']) { args.chatId = cache['assistant.upload'].chatId; args.file = cache['assistant.upload'].upload.name; }
-    if (def.path === 'assistant.chat' && cache['assistant.upload']) { args.chatId = cache['assistant.upload'].chatId; args.uploadIds = [cache['assistant.upload'].upload.id]; }
-    if (def.path === 'assistant.image' && !args.requestId) args.requestId = 'bridge-lab-' + crypto.randomUUID();
+    if (def.path === 'agent.resource.read' && cache['agent.upload']) { args.chatId = cache['agent.upload'].chatId; args.file = cache['agent.upload'].upload.name; }
+    if (def.path === 'agent.query' && cache['agent.upload']) { args.chatId = cache['agent.upload'].chatId; args.uploadIds = [cache['agent.upload'].upload.id]; }
   }
-  if (def.path === 'assistant.image.cancel') return { args: state.imageRequestId, missing: state.imageRequestId ? null : '正在运行的图像请求' };
   const missing = args && typeof args === 'object' && Object.entries(args).find(([key, value]) => ['connectorId', 'skillId', 'issueId', 'chatId', 'artifactId', 'runId'].includes(key) && !value);
   return { args, missing: missing ? missing[0] : null };
 }
@@ -356,32 +357,29 @@ function applyResult(path, value, channel = 'page', args = {}, ticket) {
   if (path === 'artifact.list') state.workflow.acceptList(ticket, value);
   if (path === 'artifact.read') { state.workflow.assertCurrent(ticket); state.reads.set(readKey(args), { ...value, revision: ticket.revision }); }
   cache[path] = value;
-  if (path === 'assistant.upload') {
+  if (path === 'agent.upload') {
     state.workflow.remember(value, { channel, kind: 'upload' });
     state.contexts[channel].chatId = value.chatId;
     updateIdentity();
   }
-  if (path === 'assistant.chat' || path === 'assistant.execute') {
-    state.workflow.remember(value, { channel, kind: path === 'assistant.execute' ? 'execute' : value.accepted ? 'background' : 'chat' });
-    if (path === 'assistant.chat') {
+  if (path === 'agent.query' || path === 'agent.execute') {
+    state.workflow.remember(value, { channel, kind: path === 'agent.execute' ? 'execute' : value.accepted ? 'background' : 'chat' });
+    if (path === 'agent.query') {
       state.contexts[channel].chatId = value.chatId;
       if (value.accepted) Object.assign(state.contexts[channel], { backgroundChatId: value.chatId, runId: value.runId, cursor: 0 });
     }
     updateIdentity();
   }
   if (path === 'connector.describe') state.descriptions[channel].set(args.connectorId, value);
-  if (path === 'assistant.stop') {
+  if (path === 'agent.interrupt') {
     const chat = [...state.workflow.chats.values()].find(chat => chat.runId === args.runId && chat.kind === 'background');
     if (chat) chat.status = 'stopping';
   }
   if (channel === 'page') {
-    if (path === 'desktop.capabilities.list') $('#version-meta').textContent = 'BRIDGE v' + (value?.bridgeVersion ?? '?');
     if (['desktop.theme.get', 'desktop.theme.set'].includes(path)) {
       const theme = value?.resolvedTheme;
       if (['light', 'dark'].includes(theme)) document.documentElement.dataset.theme = theme;
-      $('#theme-meta').textContent = '主题 ' + (value?.themeMode ?? '—');
     }
-    if (['desktop.locale.get', 'desktop.locale.set'].includes(path)) $('#locale-meta').textContent = '语言 ' + (value?.locale ?? '—');
     if (path === 'skill.list' && currentChannel() === 'page') renderSkills(value?.items || []);
   } else if (path === 'skill.list' && currentChannel() === 'backend') renderSkills(value?.items || []);
   renderResources();
@@ -422,8 +420,9 @@ async function invokePage(path, args, { signal } = {}) {
   args = selectedAgentArgs(path, args);
   const method = findMethod(state.sdk, path);
   if (!method) throw localError('sdk_unavailable', 'SDK 未提供 ' + path);
-  if (path === 'assistant.upload') { const { text, ...input } = args; if (typeof text !== 'string') throw localError('invalid_args', '请输入上传文本 text'); return method({ ...input, file: new Blob([text], { type: 'text/plain' }) }, { signal }); }
-  if (path === 'assistant.execute') return method(validateExecute(args), { signal });
+  if (path === 'agent.upload') { const { text, ...input } = args; if (typeof text !== 'string') throw localError('invalid_args', '请输入上传文本 text'); return method({ ...input, file: new Blob([text], { type: 'text/plain' }) }, { signal }); }
+  if (path === 'agent.execute') return method(validateExecute(args), { signal });
+  if (path === 'mcp.invoke') return normalize(await method(validateMcpInput(args), { signal }), signal);
   return normalize(await method(args, { signal }), signal);
 }
 async function api(endpoint, input, signal) {
@@ -477,25 +476,20 @@ async function runDescriptor(def, { manual = false, batch = false, channel = def
   try {
     if (manual && view.editor.dataset.edited) args = JSON.parse(view.editor.value);
     else { const resolved = autoArgs(def, channel); if (resolved.missing) { record(id, 'skipped', { note: '缺少 ' + resolved.missing }); return; } args = resolved.args; }
-    if (def.path === 'assistant.image') {
-      if (view.source.files[0]) args.source = view.source.files[0];
-      if (view.mask.files[0]) args.mask = view.mask.files[0];
-    }
     const reason = blockReason(def.path, args, channel);
     if (reason) { record(id, 'skipped', { note: reason }); return; }
   } catch (error) { record(id, 'failed', { error: errorObject(error, def.path), ms: 0 }); return; }
   const start = performance.now(); record(id, 'running', { note: '', request: args, channel });
   const controller = new AbortController(); state.controllers.set(id, controller);
   try {
-    if (def.path === 'assistant.subscribe') {
+    if (def.path === 'agent.observe') {
       state.contexts[channel].runId = args.runId; state.contexts[channel].cursor = args.cursor || 0;
       await subscribe(channel); return;
     }
-    if (def.path === 'assistant.image') { state.imageRequestId = args.requestId; updateEditors(); refreshAvailability(); }
     const value = batch ? await withTimeout(signal => callChannel(channel, def.path, args, { signal, readonly: true }), state.batchController?.signal) : await callChannel(channel, def.path, args, { signal: controller.signal });
     const status = resultStatus(def.path, value);
     record(id, status, { ms: Math.round(performance.now() - start), result: value });
-    if (manual && def.path === 'assistant.chat') {
+    if (manual && def.path === 'agent.query') {
       $('#chat-text').textContent = value.text || '后台 run 已接受，等待订阅。'; if (value.accepted) void subscribe(channel);
     }
     if (manual && ['desktop.theme.set', 'desktop.locale.set'].includes(def.path)) {
@@ -505,7 +499,7 @@ async function runDescriptor(def, { manual = false, batch = false, channel = def
     return value;
   } catch (error) { record(id, ['stale_result', 'prerequisite_required'].includes(error.code) ? 'skipped' : error.code === 'not_implemented' && def.mode === 'reserved' ? 'reserved' : errorStatus(error) === 'cancelled' ? 'cancelled' : unavailableCodes.has(error.code) ? 'unavailable' : 'failed',
     { ms: Math.round(performance.now() - start), error: failure(error, def.path) }); }
-  finally { if (state.controllers.get(id) === controller) state.controllers.delete(id); if (def.path === 'assistant.image') state.imageRequestId = ''; refreshAvailability(); }
+  finally { if (state.controllers.get(id) === controller) state.controllers.delete(id); refreshAvailability(); }
 }
 async function runBatch(mode = 'read', channel = 'page') {
   if (state.batch) return;
@@ -527,34 +521,34 @@ async function runBatch(mode = 'read', channel = 'page') {
 }
 
 function renderSkills(items) {
-  const selected = new Set([...$('#chat-skills').selectedOptions].map(option => option.value));
+  const selected = new Set([...$('#chat-skills').querySelectorAll('input:checked')].map(input => input.value));
   const attachable = new Set((state.info?.copilot?.references || []).filter(item => item.type === 'skill').map(item => item.id));
-  $('#chat-skills').replaceChildren(...items.map(item => {
-    const option = node('option', '', (item.name || item.skillId) + (item.agentHasSkill ? ' · Agent 已挂载' : ' · Agent 未挂载') + (attachable.has(item.skillId) ? ' · 可附加' : ''));
-    option.value = item.skillId; option.disabled = !attachable.has(item.skillId); option.selected = !option.disabled && selected.has(item.skillId); return option;
-  }));
+  renderSkillRows($('#chat-skills'),items,attachable,selected);
+  $('#chat-skills-note').textContent=items.length ? (items.some(item=>attachable.has(item.skillId))?'已挂载技能自动生效；勾选可附加技能。':'已挂载技能自动生效；当前无可手动附加的技能。'):'暂无技能，点击「刷新技能」读取目录。';
 }
 function updateIdentity() {
   const context = state.contexts[currentChannel()];
   $('#chat-identity').textContent = `chatId ${context.chatId || '—'} · runId ${context.runId || '—'} · cursor ${context.cursor || 0}`;
 }
 function selectedAgentArgs(path, args) {
-  const agentKey = $('#assistant-agent').value;
-  return agentKey && ['assistant.chat', 'assistant.execute', 'assistant.upload', 'skill.list', 'skill.describe'].includes(path) ? { ...args, agentKey } : args;
+  const agentKey = $(path==='agent.execute'?'#execute-agent':'#chat-agent').value;
+  return agentKey && ['agent.query', 'agent.execute', 'agent.upload', 'skill.list', 'skill.describe'].includes(path) ? { ...args, agentKey } : args;
 }
 async function refreshAgent() {
-  const select = $('#assistant-agent');
-  const previous = select.value;
+  const selections=['#chat-agent','#execute-agent'].map(id=>({select:$(id)}));
   try {
-    const result = await invokePage('assistant.agents.list', {});
-    validateResult('assistant.agents.list', result, {});
+    const result = await invokePage('agent.list', {});
+    validateResult('agent.list', result, {});
     const name = result.items.find(item => item.agentKey === result.defaultAgentKey)?.name || result.defaultAgentKey;
-    const defaultOption = node('option', '', '使用默认智能体 · ' + name); defaultOption.value = '';
-    const options = result.items.map(item => { const option = node('option', '', item.name + ' · ' + item.agentKey); option.value = item.agentKey; return option; });
-    if (previous && !result.items.some(item => item.agentKey === previous)) { const unavailable = node('option', '', previous + ' · 已不可用'); unavailable.value = previous; unavailable.disabled = true; options.push(unavailable); }
-    select.replaceChildren(defaultOption, ...options); select.value = previous;
-    $('#agent-status').textContent = `默认智能体：${name}（${result.defaultAgentKey}）。可在「Agent 聊天与执行」中选择；仅影响新请求，已有 Run 保留原智能体。结构化执行需要 result_submit。`;
-  } catch (error) { $('#agent-status').textContent = printable(failure(error, 'assistant.agents.list')); }
+    for(const {select} of selections){
+      const previous=select.value;
+      const defaultOption=node('option','','使用默认智能体 · '+name);defaultOption.value='';
+      const options=result.items.map(item=>{const option=node('option','',item.name+' · '+item.agentKey);option.value=item.agentKey;return option;});
+      if(previous&&!result.items.some(item=>item.agentKey===previous)){const unavailable=node('option','',previous+' · 已不可用');unavailable.value=previous;unavailable.disabled=true;options.push(unavailable);}
+      select.replaceChildren(defaultOption,...options);select.value=previous;
+    }
+    $('#agent-status').textContent = `默认智能体：${name}（${result.defaultAgentKey}）。可在「智能体」中选择；仅影响新请求，已有 Run 保留原智能体。结构化执行需要 result_submit。`;
+  } catch (error) { $('#agent-status').textContent = printable(failure(error, 'agent.list')); }
 }
 async function loadArtifacts({ more = false, chatId = state.workflow.selectedChatId, channel = currentChannel() } = {}) {
   if (state.artifactBusy) return;
@@ -599,7 +593,7 @@ async function prepareArtifacts() {
   const id = 'workflow.prepare.' + channel, start = performance.now(); record(id, 'running');
   try {
     $('#workflow-result').textContent = '正在新建后台聊天。只有返回真实 Chat 且完成发布后，才能继续产物验收。';
-    const value = await callChannel(channel, 'assistant.chat', { message, skillIds: [], background: true });
+    const value = await callChannel(channel, 'agent.query', { message, skillIds: [], background: true });
     state.workflow.chat(value.chatId).title = '产物任务'; state.workflow.selectChat(value.chatId); renderWorkflow();
     $('#workflow-result').textContent = printable({ phase: 'accepted', ...value, note: '正在等待此 Run 完成；此时尚不能认定文件已发布。' });
     const outcome = await subscribe(channel);
@@ -612,7 +606,7 @@ async function prepareArtifacts() {
     const status = chat.loaded && chat.items.length ? 'passed' : chat.loaded ? 'skipped' : 'failed';
     record(id, status, { result: { chatId: value.chatId, runId: value.runId, publishedFiles: chat.items.length }, ms: Math.round(performance.now() - start), note: status === 'passed' ? '发布清单已验证，可进行下游测试' : '未验证到已发布文件，请核对 Agent 的文件工具与回复。' });
     $('#workflow-result').textContent = printable(state.records.get(id));
-  } catch (error) { const detail = failure(error, 'assistant.chat'); record(id, 'failed', { error: detail }); $('#workflow-result').textContent = printable(detail); }
+  } catch (error) { const detail = failure(error, 'agent.query'); record(id, 'failed', { error: detail }); $('#workflow-result').textContent = printable(detail); }
   finally { state.workflowBusy = false; $('#agent-channel').disabled = false; renderWorkflow(); refreshAvailability(); }
 }
 async function chat(background) {
@@ -620,15 +614,15 @@ async function chat(background) {
   if (state.records.get(id)?.status === 'running' || state.batch) return;
   state.subscriptions.get(channel)?.abort();
   const message = $('#chat-message').value.trim(); if (!message) { $('#chat-text').textContent = '请输入消息'; return; }
-  const skillIds = [...$('#chat-skills').selectedOptions].map(option => option.value);
+  const skillIds = [...$('#chat-skills').querySelectorAll('input:checked')].map(input => input.value);
   const start = performance.now(); record(id, 'running');
   $('#chat-sync').disabled = $('#chat-background').disabled = true; $('#chat-text').textContent = '正在调用…';
   try {
-    const value = await callChannel(channel, 'assistant.chat', { message, skillIds, ...(background ? { background: true } : {}) });
+    const value = await callChannel(channel, 'agent.query', { message, skillIds, ...(background ? { background: true } : {}) });
     $('#chat-text').textContent = background ? '' : value.text || printable(value);
     record(id, 'passed', { ms: Math.round(performance.now() - start), result: value });
     if (background) void subscribe(channel);
-  } catch (error) { $('#chat-text').textContent = printable(failure(error, 'assistant.chat')); record(id, unavailableCodes.has(error.code) ? 'unavailable' : 'failed', { error: failure(error, 'assistant.chat') }); }
+  } catch (error) { $('#chat-text').textContent = printable(failure(error, 'agent.query')); record(id, unavailableCodes.has(error.code) ? 'unavailable' : 'failed', { error: failure(error, 'agent.query') }); }
   finally { refreshAvailability(); }
 }
 function appendEvent(channel, event, run = state.contexts[channel]) {
@@ -641,7 +635,7 @@ function appendEvent(channel, event, run = state.contexts[channel]) {
 }
 async function* backendEvents(context, signal) {
   const response = await fetch('/api/backend-subscribe', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-Bridge-Lab': '1' },
-    body: JSON.stringify({ action: 'assistant.subscribe', args: { runId: context.runId, cursor: context.cursor || 0 }, allowSideEffects: $('#backend-writes').checked }) });
+    body: JSON.stringify({ action: 'agent.observe', args: { runId: context.runId, cursor: context.cursor || 0 }, allowSideEffects: $('#backend-writes').checked }) });
   if (!response.ok) { const payload = await response.json(); throw Object.assign(Error(payload.error?.message || '订阅失败'), payload.error); }
   if (!response.body) throw localError('invalid_response', '订阅缺少响应流');
   const reader = response.body.getReader(), decoder = new TextDecoder(); let pending = '';
@@ -656,13 +650,13 @@ async function* backendEvents(context, signal) {
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 async function subscribe(channel = currentChannel()) {
-  const context = { ...state.contexts[channel] }, id = channel === 'page' ? 'assistant.subscribe' : 'backend.assistant.subscribe';
+  const context = { ...state.contexts[channel] }, id = channel === 'page' ? 'agent.observe' : 'backend.agent.observe';
   if (!context.runId) { record(id, 'skipped', { note: '请先发起后台聊天' }); return; }
   state.subscriptions.get(channel)?.abort();
   const controller = new AbortController(); state.subscriptions.set(channel, controller); record(id, 'running', { note: '' });
   try {
-    const method = channel === 'page' ? findMethod(state.sdk, 'assistant.subscribe') : null;
-    if (channel === 'page' && !method) throw localError('sdk_unavailable', 'SDK 未提供 assistant.subscribe');
+    const method = channel === 'page' ? findMethod(state.sdk, 'agent.observe') : null;
+    if (channel === 'page' && !method) throw localError('sdk_unavailable', 'SDK 未提供 agent.observe');
     const events = channel === 'page' ? method({ runId: context.runId, cursor: context.cursor || 0 }, { signal: controller.signal }) : backendEvents(context, controller.signal);
     let failed = null, terminal = null;
     for await (const event of events) {
@@ -678,17 +672,17 @@ async function subscribe(channel = currentChannel()) {
     return { terminal, failed, aborted: controller.signal.aborted };
   } catch (error) {
     if (state.subscriptions.get(channel) === controller) record(id, controller.signal.aborted ? 'skipped' : unavailableCodes.has(error.code) ? 'unavailable' : 'failed',
-      { note: controller.signal.aborted ? '已中止订阅，run 状态未改变' : '', error: errorObject(error, 'assistant.subscribe') });
+      { note: controller.signal.aborted ? '已中止订阅，run 状态未改变' : '', error: errorObject(error, 'agent.observe') });
     return { failed: true, aborted: controller.signal.aborted };
   } finally { if (state.subscriptions.get(channel) === controller) state.subscriptions.delete(channel); refreshAvailability(); }
 }
 async function stopRun() {
   const channel = currentChannel(), context = state.contexts[channel];
   if (!context.runId) { $('#chat-text').textContent = '请先发起后台聊天'; return; }
-  try { const result = await callChannel(channel, 'assistant.stop', { runId: context.runId }); record(channel + '.stop', 'passed', { result }); appendEvent(channel, { type: 'stop.requested', result }); }
-  catch (error) { record(channel + '.stop', 'failed', { error: errorObject(error, 'assistant.stop') }); appendEvent(channel, { type: 'stop.failed', error: errorObject(error, 'assistant.stop') }); }
+  try { const result = await callChannel(channel, 'agent.interrupt', { runId: context.runId }); record(channel + '.stop', 'passed', { result }); appendEvent(channel, { type: 'stop.requested', result }); }
+  catch (error) { record(channel + '.stop', 'failed', { error: errorObject(error, 'agent.interrupt') }); appendEvent(channel, { type: 'stop.failed', error: errorObject(error, 'agent.interrupt') }); }
 }
-function executeInput() { const input = $('#execute-input').value.trim(); return validateExecute({ message: $('#execute-message').value, ...(input ? { input: JSON.parse(input) } : {}), outputSchema: JSON.parse($('#execute-schema').value) }); }
+function executeInput() { const input = $('#execute-input').value.trim(); return validateExecute({ message: $('#execute-message').value, ...($('#execute-agent').value?{agentKey:$('#execute-agent').value}:{}), ...(input ? { input: JSON.parse(input) } : {}), outputSchema: JSON.parse($('#execute-schema').value) }); }
 async function execute() {
   if (state.controllers.has('execute')) return;
   const channel = currentChannel(), id = 'execute.' + channel;
@@ -696,15 +690,15 @@ async function execute() {
   $('#execute-run').disabled = true; const start = performance.now(); record(id, 'running');
   try {
     const input = executeInput(); $('#execute-result').textContent = '执行中；可点击取消。';
-    const result = await callChannel(channel, 'assistant.execute', input, { signal: controller.signal });
+    const result = await callChannel(channel, 'agent.execute', input, { signal: controller.signal });
     $('#execute-result').textContent = printable(result); record(id, result.status === 'failure' ? 'failed' : 'passed', { ms: Math.round(performance.now() - start), result });
-  } catch (error) { const detail = failure(error, 'assistant.execute'); $('#execute-result').textContent = printable(detail);
+  } catch (error) { const detail = failure(error, 'agent.execute'); $('#execute-result').textContent = printable(detail);
     record(id, error.code === 'cancelled' || controller.signal.aborted ? 'skipped' : unavailableCodes.has(error.code) ? 'unavailable' : 'failed', { error: detail, ms: Math.round(performance.now() - start) }); }
   finally { state.controllers.delete('execute'); refreshAvailability(); }
 }
 async function copyRequest() {
   try {
-    const text = printable({ action: 'assistant.execute', args: executeInput() });
+    const text = printable({ action: 'agent.execute', args: executeInput() });
     if (findMethod(state.sdk, 'desktop.clipboard.writeText')) await invokePage('desktop.clipboard.writeText', { text });
     else await navigator.clipboard.writeText(text);
     $('#execute-result').textContent = '请求已复制。\n' + text;
@@ -723,12 +717,12 @@ async function backendCall() {
   try {
     const args = JSON.parse($('#backend-args').value);
     const reason = blockReason(action, args, 'backend'); if (reason) throw localError('prerequisite_required', reason);
-    if (action === 'assistant.subscribe') { state.contexts.backend.runId = args.runId; state.contexts.backend.cursor = args.cursor || 0; await subscribe('backend'); return; }
+    if (action === 'agent.observe') { state.contexts.backend.runId = args.runId; state.contexts.backend.cursor = args.cursor || 0; await subscribe('backend'); return; }
     const result = await callChannel('backend', action, args, { signal: controller.signal });
     $('#backend-result').textContent = printable(result); record(id, resultStatus(action, result), { ms: Math.round(performance.now() - start), result });
-    if (action === 'assistant.chat' && result.accepted) void subscribe('backend');
+    if (action === 'agent.query' && result.accepted) void subscribe('backend');
   } catch (error) { $('#backend-result').textContent = printable(errorObject(error, action));
-    record(id, error.code === 'not_implemented' ? 'reserved' : controller.signal.aborted ? 'skipped' : unavailableCodes.has(error.code) ? 'unavailable' : 'failed', { error: errorObject(error, action) }); }
+    record(id, error.code === 'not_implemented' ? 'reserved' : action === 'mcp.invoke' && (controller.signal.aborted || errorStatus(error) === 'cancelled') ? 'cancelled' : controller.signal.aborted ? 'skipped' : unavailableCodes.has(error.code) ? 'unavailable' : 'failed', { error: errorObject(error, action) }); }
   finally { state.controllers.delete('backend-call'); refreshAvailability(); }
 }
 function wsLog(message) { const lines = ($('#ws-result').dataset.started ? $('#ws-result').textContent.split('\n') : []); lines.push(new Date().toLocaleTimeString() + ' ' + message); $('#ws-result').textContent = lines.slice(-100).join('\n'); $('#ws-result').dataset.started = 'true'; }
@@ -756,17 +750,30 @@ function exportReport() {
 }
 function renderSuite(suite) {
   state.suite = suite; const summary = suite.summary;
-  $('#suite-status').textContent = `${suite.state === 'running' ? '检查中' : suite.state === 'cancelled' ? '已停止' : '本轮完成'} · ${summary.completed}/${summary.automatic} · 通过 ${summary.passed} · 失败 ${summary.failed} · 条件不足 ${summary.blocked} · 需手动 ${summary.manual} · 预留 ${summary.reserved}`;
+  $('#suite-status').textContent = `${suite.state === 'running' ? '检查中' : suite.state === 'cancelled' ? '已停止' : '本轮完成'} · ${summary.completed}/${summary.automatic} · 实际执行 ${summary.executed} 项 · 通过 ${summary.passed} · 失败 ${summary.failed} · 条件不足 ${summary.blocked} · 需手动 ${summary.manual} · 预留 ${summary.reserved}`;
   $('#suite-progress').max = summary.automatic || 1; $('#suite-progress').value = summary.completed;
   const table = node('table', 'suite-table'); const header = node('tr');
-  for (const title of ['入口 / 方法', '状态', '耗时', '说明']) header.append(node('th', '', title));
+  table.append(node('caption','',`只读自检：实际执行 ${summary.executed} 项；模型、写入与原生界面未运行。`));
+  for (const title of ['入口 / 方法', '状态', '耗时', '执行依据']) header.append(node('th', '', title));
   table.append(header);
-  for (const check of suite.checks) { const row = node('tr'); for (const text of [`${check.scope} / ${check.method}`, labels[check.status] || check.status, check.durationMs === undefined ? '—' : check.durationMs + ' ms', check.reason || (check.kind === 'manual' ? '用户逐项发起' : check.kind === 'reserved' ? '本轮未调用，不计通过' : '')]) row.append(node('td', '', text)); table.append(row); }
+  const scopes={page:'前端',backend:'后端',environment:'环境'};
+  for (const check of suite.checks) {
+    if(check.kind!=='automatic' && !$('#suite-show-all').checked)continue;
+    const row=node('tr');row.dataset.executed=String(check.executed);
+    for(const text of [`${scopes[check.scope]} / ${check.method}`,check.kind==='reserved'?'预留（未调用）':labels[check.status] || check.status,check.durationMs===undefined?'—':check.durationMs+' ms'])row.append(node('td','',text));
+    const evidence=node('td','',check.reason || (!check.executed ? check.kind==='manual'?'需手动发起，未调用':check.kind==='reserved'?'尚未实现，未调用':'等待执行' : check.method==='environment.host'?'已检查本地 SDK 方法':'已调用'));
+    if(check.executed && ('result' in check || check.error)){
+      const receipt=node('details'),title=node('summary','','查看回执');
+      receipt.append(title,node('pre','output',printable(redact({...(check.request?{request:check.request}:{}),...(check.error?{error:check.error}:{result:check.result})}))));evidence.append(receipt);
+    }
+    row.append(evidence);table.append(row);
+  }
   $('#suite-results').replaceChildren(table);
 }
 async function oneClickTest() {
   if (state.batch || state.controllers.size || state.workflowBusy || state.artifactBusy) return;
   const controller = new AbortController(); state.batchController = controller; state.batch = true;
+  $('#suite-details').open=true;
   $('#run-all').disabled = $('#run-page').disabled = $('#backend-read-check').disabled = true; refreshAvailability();
   try {
     await runSuite({ environment: state.sdk ? 'desktop' : 'offline', signal: controller.signal,
@@ -780,11 +787,11 @@ async function oneClickTest() {
       }, call: (channel, path, args, signal) => callChannel(channel, path, args, { signal, readonly: true }),
       onUpdate: renderSuite,
       onRecord: check => record(check.scope === 'backend' ? 'backend.' + check.method : check.method, check.status, { channel: check.scope, request: check.request, ...(check.error ? { error: check.error } : { result: check.result }), note: check.reason, ms: check.durationMs }) });
-    $('#last-check').textContent = '最近一键测试 ' + new Date().toLocaleTimeString();
+    $('#last-check').textContent = '最近只读自检 ' + new Date().toLocaleTimeString();
   } finally { state.batch = false; state.batchController = null; $('#run-all').disabled = $('#run-page').disabled = $('#backend-read-check').disabled = false; refreshAvailability(); }
 }
 function wire() {
-  for (const [id, path] of [['chat-history', 'assistant.chat'], ['execute-history', 'assistant.execute']]) $('#' + id).onclick = async () => {
+  for (const [id, path] of [['chat-history', 'agent.query'], ['execute-history', 'agent.execute']]) $('#' + id).onclick = async () => {
     const cache = currentChannel() === 'page' ? state.results : state.backendResults, chatId = cache[path]?.chatId; if (!chatId || state.batch) return;
     const start = performance.now(); try { const result = await callChannel('page', 'desktop.chat.open', { chatId }); record('desktop.chat.open', 'observe', { result, request: { chatId }, ms: Math.round(performance.now() - start), note: '宿主已确认打开，请核对历史内容' }); } catch (error) { record('desktop.chat.open', errorStatus(error), { error: failure(error, 'desktop.chat.open') }); }
   };
@@ -793,7 +800,7 @@ function wire() {
     const source = draft.input.source;
     $('#execute-message').value = draft.message; $('#execute-input').value = printable(draft.input); $('#execute-schema').value = printable(draft.outputSchema);
     $('#execute-result').textContent = '已带入实际读取的文件内容；点击「执行任务」才会调用模型。来源：' + printable(source);
-    $('#assistant').scrollIntoView({ behavior: 'smooth' }); $('#execute-run').focus();
+    $('#agent').scrollIntoView({ behavior: 'smooth' }); $('#execute-run').focus();
   };
   $('#workflow-check').onclick = async () => { await runBatch('read', currentChannel()); $('#workflow-result').textContent = '只读检查已完成。请核对配置、连接器和看板结果；产物任务需要能写文件并调用 artifact_publish 的 Agent。'; };
   $('#prepare-artifacts').onclick = () => void prepareArtifacts();
@@ -821,11 +828,12 @@ function wire() {
   $('#backend-call').onclick = () => void backendCall(); $('#backend-cancel').onclick = () => { state.controllers.get('backend-call')?.abort(); state.subscriptions.get('backend')?.abort(); };
   $('#agent-channel').onchange = () => {
     updateIdentity(); $('#agent-backend-consent').hidden = currentChannel() !== 'backend'; const cache = currentChannel() === 'page' ? state.results : state.backendResults; renderSkills(cache['skill.list']?.items || []);
-    for (const def of catalog) if (defaultChannel(def.path) !== 'page' || BACKEND_METHODS.has(def.path)) delete state.cards.get(def.path).editor.dataset.edited;
+    for (const def of catalog) if (def.path !== 'mcp.invoke' && (defaultChannel(def.path) !== 'page' || BACKEND_METHODS.has(def.path))) delete state.cards.get(def.path).editor.dataset.edited;
     for (const [path, view] of state.cards) {
       const entry = state.records.get(defaultChannel(path) === 'page' ? path : 'backend.' + path);
       view.status.dataset.status = entry?.status || 'idle';
       view.status.textContent = labels[entry?.status || 'idle'] + (entry?.note ? ' · ' + entry.note : '');
+      view.output.dataset.empty=String(!entry?.error && !(entry && 'result' in entry));
       view.output.textContent = entry?.error ? printable(entry.error) : entry && 'result' in entry ? printable({ request: entry.request, result: entry.result }) : '当前通道尚未运行';
     }
     renderResources(); updateEditors(); renderWorkflow(); refreshAvailability();
@@ -834,36 +842,37 @@ function wire() {
     $('#backend-writes').checked = $('#agent-backend-writes').checked = event.target.checked;
     refreshAvailability();
   };
-  $('#agent-refresh').onclick = $('#assistant-agent-refresh').onclick = () => void refreshAgent();
-  $('#assistant-agent').onchange = () => {
-    for (const cache of [state.results, state.backendResults]) for (const key of ['assistant.upload', 'skill.list', 'skill.describe']) delete cache[key];
-    $('#chat-skills').replaceChildren();
+  $('#agent-refresh').onclick = $('#agents-refresh').onclick = () => void refreshAgent();
+  $('#chat-agent').onchange = () => {
+    for (const cache of [state.results, state.backendResults]) for (const key of ['agent.upload', 'skill.list', 'skill.describe']) delete cache[key];
+    $('#chat-skills').replaceChildren();$('#chat-skills-note').textContent='刷新技能以查看当前智能体的挂载状态。';
     updateEditors(); refreshAvailability();
     void refreshAgent();
   };
+  $('#execute-agent').onchange = () => refreshAvailability();
   $('#ws-connect').onclick = wsConnect; $('#ws-send').onclick = wsSend; $('#ws-close').onclick = () => state.websocket?.close(1000, 'Lab test complete');
   window.addEventListener('pagehide', () => { for (const controller of state.subscriptions.values()) controller.abort(); for (const controller of state.controllers.values()) controller.abort(); state.websocket?.close(); });
 }
 async function init() {
-  buildUI(); wire();
+  buildUI(); wire(); setupCompactUI();
   try { const response = await fetch('/build-info.json'); if (response.ok) { state.info = await response.json(); $('#contract-info').textContent = printable(state.info); } }
   catch { $('#contract-info').textContent = '预览环境没有构建契约信息。'; }
   try {
     state.sdk = await import('/__desktop/bridge.js');
-    const methods = listMethods(state.sdk), covered = new Set(catalog.map(x => x.path)), unknown = methods.filter(method => !covered.has(method));
-    $('#coverage-info').textContent = `SDK 提供 ${methods.length} 个方法；卡片覆盖 ${methods.filter(path => covered.has(path)).length} 个。` + (unknown.length ? '\n新增未覆盖方法（需补充测试卡片）：' + unknown.join(', ') : ' 所有已发现方法均有卡片。');
+    const methods = listMethods(state.sdk), covered = new Set([...catalog.map(x => x.path), ...Object.keys(agentAliases)]), unknown = methods.filter(method => !covered.has(method));
+    $('#coverage-info').textContent = `SDK 提供 ${methods.length} 个方法；卡片与接口说明覆盖 ${methods.filter(path => covered.has(path)).length} 个（含规范接口说明）。` + (unknown.length ? '\n新增未覆盖方法（需补充测试卡片）：' + unknown.join(', ') : ' 所有已发现方法均有卡片或对应接口说明。');
     $('#connection').textContent = 'Desktop SDK 已加载';
-    $('#environment-notice').textContent = '自检不会发起 Agent 调用、修改主题或打开原生窗口。带「手动」标记的操作需逐项点击。';
+    $('#environment-notice').textContent = '只读自检不调用模型、不修改设置；手动项需逐项运行。';
     for (const path of ['desktop.capabilities.list', 'desktop.theme.get', 'desktop.locale.get']) await runDescriptor(catalog.find(def => def.path === path));
     await refreshAgent();
-    if (!findMethod(state.sdk, 'assistant.execute')) $('#execute-result').textContent = 'Desktop SDK 尚未提供 assistant.execute。可以复制请求，待升级 Desktop 后实测。';
+    if (!findMethod(state.sdk, 'agent.execute')) $('#execute-result').textContent = 'Desktop SDK 尚未提供 agent.execute。可以复制请求，待升级 Desktop 后实测。';
     if (state.records.get('desktop.capabilities.list')?.status !== 'passed') {
       document.body.dataset.disconnected = 'true'; $('#connection').textContent = 'SDK 已加载，宿主不可用';
-      $('#environment-notice').textContent = 'SDK 已加载，但宿主调用失败。请查看配置与能力卡片中的错误；不能将当前结果视为实机通过。'; $('#environment-notice').classList.add('warning');
+      $('#environment-notice').textContent = '宿主连接失败，请查看配置与能力卡片中的错误。'; $('#environment-notice').classList.add('warning');
     }
   } catch {
     document.body.dataset.disconnected = 'true'; $('#connection').textContent = '独立浏览器预览';
-    $('#environment-notice').classList.add('warning'); $('#environment-notice').textContent = '当前没有 Desktop Bridge。请将 build/bridge-lab.zip 导入 Desktop 后测试；预览不会模拟成功结果。';
+    $('#environment-notice').classList.add('warning'); $('#environment-notice').textContent = '浏览器预览无法调用宿主。请导入 build/bridge-lab.zip，在 Desktop 中测试。';
     $('#coverage-info').textContent = '未加载宿主 SDK。';
     $('#agent-status').textContent = '当前是浏览器预览，无法读取 Desktop 配置。请导入 ZIP，并在 Desktop 网页应用设置中选择测试 Agent。';
     for (const def of catalog) record(def.path, 'unavailable', { note: 'SDK 未提供' });

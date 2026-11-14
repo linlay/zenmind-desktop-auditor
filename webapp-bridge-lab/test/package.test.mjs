@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
 import { root, bundlePath } from './helpers.mjs';
+import { agentAliases } from '../frontend/bridge-reference.mjs';
 import { catalog, listMethods, isReservedStub } from '../frontend/catalog.mjs';
 
 test('delivered ZIP has a single canonical root, runtime files, no dependencies or secrets, and the exact SDK hash', async () => {
@@ -15,8 +16,8 @@ test('delivered ZIP has a single canonical root, runtime files, no dependencies 
   const id = [...roots][0]; assert.match(id, /^webapp-[a-f0-9]{16}$/);
   const manifest = JSON.parse(await zip.file(id + '/webapp.json').async('string'));
   assert.equal(manifest.id, id); assert.equal(manifest.target, 'any'); assert.equal(manifest.backend.command.type, 'electron-node');
-  for (const file of ['frontend/index.html', 'frontend/app.mjs', 'frontend/styles.css', 'frontend/catalog.mjs', 'frontend/workflow.mjs', 'frontend/report.mjs', 'frontend/suite.mjs', 'docs/api-reference.md', 'docs/testing-guide.md', 'docs/integration-guide.md', 'frontend/build-info.json', 'backend/server.mjs', 'backend/websocket.mjs', 'backend/bridge.mjs']) assert.ok(zip.file(id + '/' + file), file);
-  for (const file of ['frontend/app.mjs', 'frontend/catalog.mjs', 'frontend/workflow.mjs', 'frontend/suite.mjs', 'frontend/report.mjs', 'backend/server.mjs', 'backend/websocket.mjs']) assert.equal(await zip.file(id + '/' + file).async('string'), await readFile(path.join(root, file), 'utf8'), 'Stale packaged file: ' + file);
+  for (const file of ['frontend/index.html', 'frontend/app.mjs', 'frontend/styles.css', 'frontend/catalog.mjs', 'frontend/bridge-reference.mjs', 'frontend/workflow.mjs', 'frontend/report.mjs', 'frontend/suite.mjs', 'docs/api-reference.md', 'docs/testing-guide.md', 'docs/integration-guide.md', 'frontend/build-info.json', 'backend/server.mjs', 'backend/websocket.mjs', 'backend/bridge.mjs']) assert.ok(zip.file(id + '/' + file), file);
+  for (const file of ['frontend/app.mjs', 'frontend/catalog.mjs', 'frontend/bridge-reference.mjs', 'frontend/workflow.mjs', 'frontend/suite.mjs', 'frontend/report.mjs', 'backend/server.mjs', 'backend/websocket.mjs']) assert.equal(await zip.file(id + '/' + file).async('string'), await readFile(path.join(root, file), 'utf8'), 'Stale packaged file: ' + file);
   assert.ok(names.every(name => !/(?:^|\/)(?:node_modules|\.git|\.env[^/]*|logs?|test|scripts)(?:\/|$)/.test(name)));
   const sdk = await zip.file(id + '/backend/bridge.mjs').async('nodebuffer');
   const info = JSON.parse(await zip.file(id + '/frontend/build-info.json').async('string'));
@@ -26,11 +27,11 @@ test('delivered ZIP has a single canonical root, runtime files, no dependencies 
   assert.equal(source.copilot, undefined, 'Default package must not depend on a fixture agent or skill.');
 });
 
-test('every method exported by the actual build SDK has a test card; reserved probes are real stubs', async () => {
+test('every SDK method has a card or documented canonical counterpart; reserved probes are real stubs', async () => {
   const sdk = await import(pathToFileURL(path.join(await bundlePath(), 'backend/bridge.mjs')));
   const covered = new Set(catalog.map(item => item.path));
   assert.equal(covered.size, catalog.length);
-  assert.deepEqual(listMethods(sdk).filter(method => !covered.has(method)), []);
+  assert.deepEqual(listMethods(sdk).filter(method => !covered.has(method) && !covered.has(agentAliases[method])), []);
   for (const definition of catalog.filter(item => item.mode === 'reserved')) assert.equal(isReservedStub(sdk, definition.path), true, definition.path);
-  assert.equal(isReservedStub(sdk, 'assistant.execute'), false);
+  assert.equal(isReservedStub(sdk, 'agent.execute'), false);
 });

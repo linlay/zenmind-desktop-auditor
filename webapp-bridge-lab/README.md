@@ -33,7 +33,7 @@ npm run build -- --desktop-repo C:\Projects\zenmind-desktop
 
 ## 配置测试 Agent 与技能
 
-默认不固定 Agent，也不声明测试技能，使用 Desktop 默认助手。可在页面「02 智能体」选择实际智能体，也可保持「使用默认智能体」。列表由 `assistant.agents.list()` 返回；省略 agentKey 时沿用 Desktop 用户配置、固定 Copilot 和默认助手的既有规则。页面选择只作用于新请求，不修改 Desktop 设置。包不会安装或创建 Agent / 技能。需要预设实际 Agent 或声明附加技能时：
+默认不固定 Agent，也不声明测试技能，使用 Desktop 默认助手。可在页面「02 智能体」选择实际智能体，也可保持「使用默认智能体」。列表由 `agent.list()` 返回；省略 agentKey 时沿用 Desktop 用户配置、固定 Copilot 和默认助手的既有规则。页面选择只作用于新请求，不修改 Desktop 设置。包不会安装或创建 Agent / 技能。需要预设实际 Agent 或声明附加技能时：
 
 ```sh
 npm run build -- --desktop-repo /path/to/zenmind-desktop --agent nativeAgentKey --skill existing-skill-id
@@ -41,7 +41,7 @@ npm run build -- --desktop-repo /path/to/zenmind-desktop --agent nativeAgentKey 
 
 `--skill` 可以重复，受 Desktop manifest 的数量和命名约束。应用更新使用固定 ID；导入新版 ZIP 后重新启动应用。
 
-`--agent` 设置测试 Agent 字段的包内默认值；`--skill` 才启用固定 Copilot 的附加技能声明（未传 `--agent` 时其 Agent 为 `desktopAssistant`）。也可以在 Desktop 的网页应用用户配置中修改「测试 Agent」。`assistant.execute` 需要支持 `result_submit` 的 Native Agent；返回 `assistant_agent_unsupported` 时页面会提示切换，宿主不自动换 Agent。执行请求使用 `message`、`input?`、`outputSchema` 和可选 `agentKey`，不发送 `skillIds`。技能页加载实际目录与当前 Agent 的挂载状态，不需要包内声明；聊天不选附加引用时发送空数组，使用智能体自身配置。只有包内声明的附加引用可以在聊天技能控件中手动附加，未声明的目录条目只展示挂载状态。
+`--agent` 设置测试 Agent 字段的包内默认值；`--skill` 才启用固定 Copilot 的附加技能声明（未传 `--agent` 时其 Agent 为 `desktopAssistant`）。也可以在 Desktop 的网页应用用户配置中修改「测试 Agent」。`agent.execute` 需要支持 `result_submit` 的 Native Agent；返回 `assistant_agent_unsupported` 时页面会提示切换，宿主不自动换 Agent。执行请求使用 `message`、`input?`、`outputSchema` 和可选 `agentKey`，不发送 `skillIds`。技能页加载实际目录与当前 Agent 的挂载状态，不需要包内声明；聊天不选附加引用时发送空数组，使用智能体自身配置。只有包内声明的附加引用可以在聊天技能控件中手动附加，未声明的目录条目只展示挂载状态。
 
 `0.3.1` 同时修正 Desktop 原有 `skill.list/describe` 的查询语义和网页交互：不再按包内 Copilot 引用过滤只读技能目录；该版本的 Agent 选择在 Desktop 设置进行；当前版本已补充页面列表与选择能力。先在 Desktop checkout 执行 `npm run build:main:prepared` 并重启使用该构建产物的 Desktop，再导入新版 ZIP、重新启动 Bridge Lab。仅更新 ZIP 不会更新已运行的旧宿主。默认包无需 `--skill` 即可加载技能，空目录显示真实空列表，错误直接展示。
 
@@ -66,10 +66,11 @@ npm run build -- --desktop-repo /path/to/zenmind-desktop --agent nativeAgentKey 
 
 | 接口组 | 正常调用前需要什么 | 实际结果与限制 |
 | --- | --- | --- |
-| assistant.chat / subscribe / stop | 当前服务、有效 Agent；后台控制先有后台 Run | 实际 Chat/Run、精简事件与停止回执；中止订阅不停止 Run |
-| assistant.execute | 带 result_submit 的 Native Agent，合法 message/input/outputSchema | 实际 Chat、status、output 或 reason；不会把结构化结果当作文件 |
+| agent.query / subscribe / stop | 当前服务、有效 Agent；后台控制先有后台 Run | 实际 Chat/Run、精简事件与停止回执；中止订阅不停止 Run |
+| agent.execute | 带 result_submit 的 Native Agent，合法 message/input/outputSchema | 实际 Chat、status、output 或 reason；不会把结构化结果当作文件 |
 | artifact.list/get/read/open/saveAs | 当前实例已知 Chat；文件操作再选清单中的精确 Run/文件 | 空列表合法；无文件不解锁下游；同应用前后端共用身份，open/saveAs 由前端触发 |
 | connector.list/describe/invoke | 真实列表、所选条目、已读取适配器能力；必要时先登录 | 保留真实退出码与业务错误；不自动重试写请求 |
+| mcp.invoke | 直接填写远程 URL、toolName、arguments，无需安装连接器 | Platform 执行；默认 SSO 仅 HTTPS，none 不带身份；前后端均可手动调用和取消，不自动重试 |
 | skill.list/describe | 当前 Platform 与有效宿主 Agent；无需包内技能声明 | 实际目录的安全元数据，挂载状态跟随当前 Agent；列表与详情在前后端均可调用 |
 | kanban.boards.list/issues.list/get | 先列表，再选择实际问题 | 空列表和 cloudAvailable:false 均为正常值；没有任何写接口 |
 | desktop.app / capabilities / theme / locale | 页面 SDK 与同源宿主 | 回读真实配置；修改主题和语言仍是手动操作 |
@@ -87,7 +88,7 @@ npm run build -- --desktop-repo /path/to/zenmind-desktop --agent nativeAgentKey 
 - `/api/backend-call` 固定白名单，不支持任意路径或通用 Desktop action；受保护 API 要求本机来源、自定义头，POST 校验精确 Origin。发布 / 局域网来源不能继承本机后端身份。
 - 环境接口只返回变量名与存在性，以及 Node / Electron 版本。后端不记录 token，也不把 SDK 的原始错误 details 透传给页面。
 - `/api/backend-subscribe` 使用 NDJSON 逐事件转发，消费端断开会中止订阅，不会停止 run。
-- execute 的请求中止会传到 SDK，再断开上游执行请求。其他方法的请求中止不保证服务端撤销；停止后台 run 必须显式调用 stop，不能据此重试写操作。
+- execute 和 mcp.invoke 的请求中止会传到 SDK，再断开上游执行请求。其他方法的请求中止不保证服务端撤销；停止后台 run 必须显式调用 stop，不能据此重试写操作。
 - `/api/ws` 只提供文本回声、ping/pong 与关闭；要求客户端掩码、合法 UTF-8，单条消息最多 64 KiB，不支持二进制或分片消息。
 - `auth.isAvailable` 可自检，`auth.createSession` 有手动卡片。默认 `/api/auth/session` 返回 `501 auth_fixture_unconfigured`，不会根据未验签 Bearer 签发 Cookie。成功 SSO 交换需要接入验证 token 的测试后端；本项目不伪造登录成功。
 - 后端 image、artifact.open/saveAs、automation 等保留 SDK 原始 `not_implemented` 行为。后端不存在 desktop / auth SDK。
@@ -131,3 +132,27 @@ macOS 可执行本机 Electron 验证；Windows 同样需要在原生 Windows �
 产物读取限制：完整文本最多读取 1 MiB并保留于内存，默认输出/详情展示前 8 KiB；仅完整且满足请求体积限制的原文才能带入 execute。默认报告不包含请求和业务结果。
 
 菜单依次为「00 总览」「01 准备」「02 智能体」「03 连接器」等。每个菜单在悬停或键盘聚焦时显示感叹号；触屏直接显示。点击打开 bridge 说明 dialog，展示该菜单的接口列表、参数含义和卡片示例，预留接口标注未实现。查看说明不调用接口，支持关闭按钮和 Escape。
+
+
+## 0.4.1 Bridge 函数说明
+
+菜单感叹号打开左右分栏 dialog：左侧按函数选择，右侧展示函数说明、入参类型及必填/默认约束、入参示例、返回类型和返回语义。参数说明与实际调用结果分开，查看不会发起 SDK 请求；预留接口明确显示无成功返回值。键盘上下键/Home/End 可切换函数；窄屏使用上下分区，列表和详情独立滚动。
+
+聊天与结构化执行各自选择智能体，各自可使用宿主默认值；聊天选择用于 query、附件与技能读取，执行选择仅用于 execute。当前 SDK 仍有旧兼容导出，但本 Lab 的主展示与实际请求只使用 agent.* 规范名称。菜单说明入口使用行内文档图标，整行菜单背景覆盖其下方。结构化执行的默认输入包含多笔订单、支付、折扣、运费与退款记录，任务只提取指定订单原始实付金额。
+
+
+## 0.4.3 免安装远程 MCP
+
+「03 连接器」新增独立的 `mcp.invoke` 手动卡片，支持 URL、工具名、JSON 参数和 `auth:sso|none`；无需加载连接器列表或 describe。默认参数留空，填入真实目标后才能运行，不会自动发送测试凭据。切换工作区到后端并启用原有手动副作用开关后，可用同一张卡片或后端通道调用。两种入口均支持取消；只读自检不会执行该方法。
+
+Platform 负责协议交互与出站 ID token 注入，页面不接触凭据，但 SSO 目标服务会收到账号身份。SSO 仅 HTTPS；无认证的 HTTP 测试需显式设置 none。原生 content / structuredContent / isError 直接展示，isError:true 记为业务失败；缺少身份、未知结果或不支持的旧宿主明确显示，不自动重放。
+
+需更新并重启使用新构建产物的 Desktop / Platform，再导入 `build/bridge-lab.zip` 并重启 Lab。构建固定使用指定 Desktop checkout 的生成 SDK，不在应用内复制 token 或访问任意 Platform 路由。
+
+## 0.4.4 界面与自检说明
+
+侧栏缩窄约 20%，菜单说明按钮悬停时覆盖菜单文字，不为按钮保留额外列。导航滚动条细化，停止滚动 700ms 后隐藏；内容仍可用滚轮、触控板与键盘滚动。主工作区及接口卡片改为单列；函数说明为上方函数列表、下方详情。
+
+“一键测试”更名为“前后端只读自检”：实际调用目录、详情等只读 SDK 与 HTTP/WebSocket 传输探针，不启动 Agent、不调用模型、不修改配置或打开原生界面。结果自动展开，明确显示实际执行数、条件不足与脱敏回执；手动/预留项默认不混入本轮执行列表，可勾选查看。
+
+界面紧凑调整：单列卡片使用标题折叠，底层方法卡片默认收起；运行或收到结果后自动展开，空结果区不占位。折叠保留已填参数与运行状态。技能目录以挂载状态显示，只有包内声明的附加技能提供复选框；没有附加声明时明确提示不可手动附加，不再显示 Ctrl/⌘ 多选。

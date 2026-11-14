@@ -58,7 +58,7 @@ test('side-effecting calls require explicit opt-in while read-only actions never
 
 test('large or non-JSON requests are rejected and auth exchange cannot mint unverified sessions', async t => {
   const { origin } = await lab(t, { loadClient: () => { throw Error('Must not execute'); } });
-  const large = await fetch(origin + '/api/backend-call', { method: 'POST', headers: headers(origin), body: JSON.stringify({ action: 'assistant.chat', args: { message: 'x'.repeat(270000) } }) });
+  const large = await fetch(origin + '/api/backend-call', { method: 'POST', headers: headers(origin), body: JSON.stringify({ action: 'agent.query', args: { message: 'x'.repeat(270000) } }) });
   assert.equal(large.status, 413); assert.equal((await large.json()).error.code, 'body_too_large');
   const plain = await fetch(origin + '/api/backend-call', { method: 'POST', headers: { ...headers(origin), 'Content-Type': 'text/plain' }, body: '{}' });
   assert.equal(plain.status, 415);
@@ -75,7 +75,7 @@ test('real copied backend SDK sends credentials only to its Desktop bridge; arti
     let result;
     if (request.action === 'connector.list') result = { items: [{ connectorId: 'fixture', name: 'Fixture' }] };
     else if (request.action === 'artifact.read') result = { dataBase64: Buffer.from('测试产物内容').toString('base64') };
-    else if (request.action === 'assistant.execute') result = { chatId: 'execute-chat', status: 'success', output: { amount: 128 } };
+    else if (request.action === 'agent.execute') result = { chatId: 'execute-chat', status: 'success', output: { amount: 128 } };
     else result = {};
     res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, result }));
   });
@@ -85,7 +85,7 @@ test('real copied backend SDK sends credentials only to its Desktop bridge; arti
   assert.equal((await call('connector.list')).payload.result.items[0].connectorId, 'fixture');
   const artifact = await call('artifact.read', { chatId: 'chat-1', artifactId: 'artifact-1' });
   assert.equal(artifact.payload.result.text, '测试产物内容'); assert.equal(artifact.payload.result.byteLength, Buffer.byteLength('测试产物内容'));
-  const executed = await call('assistant.execute', { message: '提取金额', input: { text: '128 元' }, outputSchema: { type: 'object' } }, { allowSideEffects: true });
+  const executed = await call('agent.execute', { message: '提取金额', input: { text: '128 元' }, outputSchema: { type: 'object' } }, { allowSideEffects: true });
   assert.deepEqual(executed.payload.result, { chatId: 'execute-chat', status: 'success', output: { amount: 128 } });
   assert.equal(seen.length, 3); assert.ok(seen.every(row => row.path === '/webapps/actions/call' && row.auth === 'Bearer synthetic-backend-token'));
   const reserved = await call('artifact.open', { chatId: 'chat-1', artifactId: 'artifact-1' });
@@ -103,18 +103,18 @@ test('cancelling a backend execution disconnects the real copied SDK HTTP reques
   const { origin } = await lab(t, { loadClient: () => createBackendClient({ url: upstreamOrigin + '/webapps', token: 'synthetic' }) });
   const controller = new AbortController();
   const request = fetch(origin + '/api/backend-call', { method: 'POST', headers: headers(origin), signal: controller.signal,
-    body: JSON.stringify({ action: 'assistant.execute', args: { message: 'Wait', outputSchema: { type: 'object' } }, allowSideEffects: true }) });
+    body: JSON.stringify({ action: 'agent.execute', args: { message: 'Wait', outputSchema: { type: 'object' } }, allowSideEffects: true }) });
   const rejected = assert.rejects(request, error => error.name === 'AbortError');
   await deadline(started.promise); controller.abort(); await rejected; await deadline(disconnected.promise);
 });
 
 test('backend subscription streams events and does not confuse unsubscribing with stopping a run', async t => {
   const stopped = [];
-  const { origin } = await lab(t, { loadClient: () => ({ assistant: { async *subscribe(args, { signal }) {
+  const { origin } = await lab(t, { loadClient: () => ({ agent: { async *observe(args, { signal }) {
     yield { type: 'text.delta', text: '你好', cursor: 1 }; yield { type: 'run.finished', cursor: 2 };
-  }, stop: args => { stopped.push(args); } } }) });
+  }, interrupt: args => { stopped.push(args); } } }) });
   const response = await fetch(origin + '/api/backend-subscribe', { method: 'POST', headers: headers(origin),
-    body: JSON.stringify({ action: 'assistant.subscribe', args: { runId: 'run-1' }, allowSideEffects: true }) });
+    body: JSON.stringify({ action: 'agent.observe', args: { runId: 'run-1' }, allowSideEffects: true }) });
   assert.equal(response.headers.get('content-type'), 'application/x-ndjson; charset=utf-8');
   const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(events.map(event => event.type), ['text.delta', 'run.finished']); assert.equal(stopped.length, 0);

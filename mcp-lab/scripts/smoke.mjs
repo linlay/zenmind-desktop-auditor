@@ -1,0 +1,10 @@
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { options, projectRoot } from './build.mjs';
+const desktop = path.resolve(options(process.argv.slice(2))['desktop-repo']);
+const require = createRequire(path.join(desktop, 'package.json'));
+const env = { ...process.env, MCP_LAB_PROJECT: projectRoot, MCP_LAB_DESKTOP: desktop }; delete env.ELECTRON_RUN_AS_NODE;
+const child = spawn(require('electron'), [path.join(projectRoot, 'test/smoke-electron.cjs')], { env, stdio: 'inherit' });
+child.once('error', error => { console.error(error.message); process.exitCode = 1; });
+child.once('exit', code => { process.exitCode = code ?? 1; });

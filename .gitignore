@@ -1,5 +1,5 @@
 # Dependencies and generated artifacts
-**/node_modules/
+**/node_modules
 **/build/
 **/dist/
 **/output/
@@ -23,3 +23,6 @@
 .idea/
 .DS_Store
 Thumbs.db
+
+# Independently versioned local workspace
+/personal-workbench/

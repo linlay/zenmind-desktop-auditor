@@ -6,9 +6,9 @@ import { once } from 'node:events';
 import { acceptEcho } from './websocket.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const READ = new Set(['assistant.agents.list', 'connector.list', 'connector.describe', 'skill.list', 'skill.describe',
+const READ = new Set(['agent.list', 'connector.list', 'connector.describe', 'skill.list', 'skill.describe',
   'kanban.boards.list', 'kanban.issues.list', 'kanban.issues.get', 'artifact.list', 'artifact.get', 'artifact.read']);
-const WRITE = new Set(['assistant.upload', 'assistant.resource.read', 'assistant.steer', 'assistant.send', 'assistant.interrupt', 'assistant.submit', 'assistant.chat', 'assistant.execute', 'assistant.stop', 'connector.invoke']);
+const WRITE = new Set(['agent.upload', 'agent.resource.read', 'agent.steer', 'agent.send', 'agent.interrupt', 'agent.submit', 'agent.query', 'agent.execute', 'agent.interrupt', 'connector.invoke', 'mcp.invoke']);
 const RESERVED = new Set(['assistant.image', 'artifact.open', 'artifact.saveAs', 'automation.list', 'automation.get',
   'automation.create', 'automation.update', 'automation.pause', 'automation.resume', 'automation.remove', 'automation.runs.list', 'automation.runs.get']);
 const mime = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8' };
@@ -127,7 +127,7 @@ export function createLabServer({ env = process.env, preview = false, loadClient
         const input = await body(req);
         action = typeof input.action === 'string' ? input.action : 'unknown';
         if (url.pathname === '/api/backend-subscribe') {
-          if (action !== 'assistant.subscribe' || input.allowSideEffects !== true) throw new LabError('manual_only', 'Subscription requires an explicit manual request.', 403);
+          if (action !== 'agent.observe' || input.allowSideEffects !== true) throw new LabError('manual_only', 'Subscription requires an explicit manual request.', 403);
           if (typeof input.args?.runId !== 'string' || !input.args.runId) throw new LabError('invalid_args', 'runId is required.');
           const subscribe = resolveMethod(await getClient(), action);
           timer = setTimeout(abort, 30 * 60 * 1000); timer.unref();
@@ -141,9 +141,9 @@ export function createLabServer({ env = process.env, preview = false, loadClient
         if (!READ.has(action) && !WRITE.has(action) && !RESERVED.has(action)) throw new LabError('action_forbidden', 'Action is outside the backend test allowlist.', 403);
         if (WRITE.has(action) && input.allowSideEffects !== true) throw new LabError('manual_only', 'Enable side effects before this manual backend call.', 403);
         const method = resolveMethod(await getClient(), action);
-        timer = setTimeout(abort, action === 'assistant.execute' ? 620000 : 120000); timer.unref();
-        if (action === 'assistant.upload') { const { text, ...args } = input.args || {}; if (typeof text !== 'string') throw new LabError('invalid_args', 'Supply text for the upload fixture.'); input.args = { ...args, file: new Blob([text], { type: 'text/plain' }) }; }
-        const value = action === 'assistant.execute' ? await method(input.args, { signal: controller.signal }) : await method(input.args ?? {});
+        timer = setTimeout(abort, action === 'agent.execute' ? 620000 : 120000); timer.unref();
+        if (action === 'agent.upload') { const { text, ...args } = input.args || {}; if (typeof text !== 'string') throw new LabError('invalid_args', 'Supply text for the upload fixture.'); input.args = { ...args, file: new Blob([text], { type: 'text/plain' }) }; }
+        const value = ['agent.execute', 'mcp.invoke'].includes(action) ? await method(input.args, { signal: controller.signal }) : await method(input.args ?? {});
         if (controller.signal.aborted) throw new LabError('cancelled', 'Request ended.', 408);
         const result = await normalizeResult(value);
         if (Buffer.byteLength(JSON.stringify(result)) > 2 * 1048576) throw new LabError('result_too_large', 'Result exceeds 2 MiB.');
@@ -152,7 +152,7 @@ export function createLabServer({ env = process.env, preview = false, loadClient
       if (preview && req.method === 'GET') {
         const relative = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
         // Preview serves only named frontend files; it never supplies a mock Desktop SDK.
-        if (!['index.html', 'app.mjs', 'catalog.mjs', 'workflow.mjs', 'suite.mjs', 'report.mjs', 'styles.css', 'build-info.json'].includes(relative)) throw new LabError('not_found', 'No such file.', 404);
+        if (!['index.html', 'app.mjs', 'compact-ui.mjs', 'catalog.mjs', 'bridge-reference.mjs', 'demo-data.mjs', 'workflow.mjs', 'suite.mjs', 'report.mjs', 'styles.css', 'build-info.json'].includes(relative)) throw new LabError('not_found', 'No such file.', 404);
         let bytes;
         try { bytes = await readFile(path.join(frontendRoot, relative)); } catch { throw new LabError('not_found', 'File unavailable. Import the built ZIP in Desktop.', 404); }
         res.writeHead(200, { 'Content-Type': mime[path.extname(relative)], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });

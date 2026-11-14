@@ -57,18 +57,18 @@ test('background completion, interruption, failure and expiration are tracked fo
 });
 
 test('empty objects and mismatched results are never reported as successful interface evidence', () => {
-  for (const path of ['assistant.chat', 'assistant.execute', 'artifact.list', 'artifact.get', 'artifact.read', 'connector.list', 'connector.describe', 'connector.invoke', 'skill.list', 'skill.describe', 'kanban.issues.get', 'desktop.capabilities.list']) {
+  for (const path of ['agent.query', 'agent.execute', 'artifact.list', 'artifact.get', 'artifact.read', 'connector.list', 'connector.describe', 'connector.invoke', 'skill.list', 'skill.describe', 'kanban.issues.get', 'desktop.capabilities.list']) {
     assert.throws(() => validateResult(path, {}, { chatId: 'c', artifactId: 'a', connectorId: 'connector', skillId: 'skill', issueId: 'issue' }), { code: 'invalid_response' }, path);
   }
   assert.throws(() => validateResult('artifact.get', metadata('other'), { chatId: 'expected', artifactId: 'file' }), { code: 'invalid_response' });
   assert.deepEqual(validateResult('artifact.list', { items: [] }, {}), { items: [] });
   assert.equal(validateResult('auth.isAvailable', false, {}), false);
-  assert.equal(validateResult('assistant.execute', { chatId: 'c', status: 'success', output: {} }, {}).status, 'success');
+  assert.equal(validateResult('agent.execute', { chatId: 'c', status: 'success', output: {} }, {}).status, 'success');
 });
 
 test('backend workbench never exposes page-only or unimplemented entry points', () => {
   for (const path of ['artifact.open', 'artifact.saveAs', 'assistant.image', 'desktop.authenticateConnector', 'desktop.dialog.selectFiles', 'auth.createSession', 'automation.list']) assert.equal(BACKEND_METHODS.has(path), false, path);
-  for (const path of ['assistant.chat', 'assistant.execute', 'artifact.list', 'artifact.get', 'artifact.read', 'connector.invoke']) assert.equal(BACKEND_METHODS.has(path), true, path);
+  for (const path of ['agent.query', 'agent.execute', 'artifact.list', 'artifact.get', 'artifact.read', 'connector.invoke']) assert.equal(BACKEND_METHODS.has(path), true, path);
 });
 
 
@@ -77,6 +77,6 @@ test('uploaded Chat is real provenance without manufacturing a Run or published 
   flow.remember({chatId:'uploaded-chat',upload:{id:'u',name:'test.txt'}},{channel:'page',kind:'upload'});
   assert.equal(flow.chat().runId,'');assert.equal(flow.chat().kind,'upload');
   assert.throws(()=>flow.artifact());
-  validateResult('assistant.upload',{chatId:'uploaded-chat',upload:{id:'u',name:'test.txt'}},{});
-  assert.throws(()=>validateResult('assistant.upload',{chatId:'uploaded-chat'},{}));
+  validateResult('agent.upload',{chatId:'uploaded-chat',upload:{id:'u',name:'test.txt'}},{});
+  assert.throws(()=>validateResult('agent.upload',{chatId:'uploaded-chat'},{}));
 });

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>MCP Lab</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="workspace">
+    <aside class="sidebar">
+      <a class="brand" href="#"><span class="brand-icon">M</span><span>MCP Lab<small>DESKTOP AUDITOR</small></span></a>
+      <div class="nav-label">工作区</div><a class="nav-item" href="#request"><span>↗</span> 远程工具调用</a>
+      <div class="sidebar-note"><span class="note-dot"></span>无需安装连接器<p>用一次工具调用，<br>完成一次接口请求。</p></div>
+      <div class="sidebar-footer">ZenMind · 0.1.0</div>
+    </aside>
+    <main>
+      <header><div class="breadcrumb">MCP / 请求工作台</div><span id="environment" class="environment">正在检查宿主</span></header>
+      <div class="page-content">
+        <div class="page-title"><div><p class="eyebrow">TOOLS, AS AN API</p><h1>直接调用一个 MCP 工具</h1><p>填写服务地址和工具参数，发送请求，查看真实结果。</p></div><span class="protocol-tag">tools/call</span></div>
+        <p id="notice" class="notice" role="status">正在连接应用宿主…</p>
+        <section class="panel" id="request" aria-labelledby="request-title">
+          <div class="panel-heading"><h2 id="request-title">请求</h2><label class="channel-label">调用通道<select id="channel"><option value="page">页面 SDK</option><option value="backend">托管后端 SDK</option></select></label></div>
+          <form id="request-form" novalidate>
+            <div class="endpoint-row"><label class="field endpoint">MCP URL<input id="url" type="url" placeholder="https://your-service.example/mcp" autocomplete="off" spellcheck="false"></label><label class="field auth-field">认证方式<select id="auth"><option value="sso">宿主 SSO</option><option value="none">不发送身份</option></select></label></div>
+            <p id="auth-note" class="field-note">SSO 仅支持 HTTPS。宿主自动附加身份，目标服务会收到凭据；本页面不读取 token。</p>
+            <label class="field tool-field">工具名称 <span>toolName</span><input id="tool" type="text" placeholder="服务实际提供的工具名" autocomplete="off" spellcheck="false"></label>
+            <div class="editor-heading"><label for="arguments">工具参数 <span>arguments</span></label><button id="format" class="text-button" type="button">格式化 JSON</button></div>
+            <textarea id="arguments" spellcheck="false" aria-label="工具参数 JSON">{}</textarea>
+            <div id="input-error" class="input-error" role="alert" hidden></div>
+            <div class="request-footer"><span class="keyboard-hint">⌘ / Ctrl + Enter 发送</span><div class="actions"><button id="cancel" class="button secondary" type="button" disabled>取消</button><button id="send" class="button primary" type="submit" disabled>发送请求 <span>↗</span></button></div></div>
+          </form>
+        </section>
+        <section class="panel response-panel" aria-labelledby="response-title">
+          <div class="panel-heading"><h2 id="response-title">响应</h2><div class="response-meta"><span id="duration"></span><span id="state" class="state" data-state="idle">等待请求</span></div></div>
+          <div class="result-tabs" role="tablist" aria-label="响应视图"><button id="result-tab" type="button" role="tab" aria-selected="true" aria-controls="result-view" tabindex="0">工具结果</button><button id="raw-tab" type="button" role="tab" aria-selected="false" aria-controls="raw-view" tabindex="-1">原始 JSON</button></div>
+          <div id="result-view" class="result-view" role="tabpanel" aria-labelledby="result-tab"><div id="empty" class="empty"><span>↗</span><h3>准备好后，发送第一个请求</h3><p>返回文本、结构化内容和工具错误会显示在这里。</p></div><div id="result-content" aria-live="polite"></div></div>
+          <div id="raw-view" role="tabpanel" aria-labelledby="raw-tab" hidden><pre id="raw">尚未发起请求</pre></div>
+        </section>
+        <p class="footnote">由 Platform 执行远程 MCP。不会自动重试；取消或超时不保证远端副作用未发生。</p>
+      </div>
+    </main>
+  </div>
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

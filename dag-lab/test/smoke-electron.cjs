@@ -32,6 +32,10 @@ app.whenReady().then(async () => {
   const browserRequests=[];win.webContents.session.webRequest.onBeforeRequest((details,callback)=>{browserRequests.push(details.url);callback({});});
   await win.loadURL(backendOrigin); await until(() => js('document.body.dataset.ready === "true"'), 'initial UI');
   assert.equal(await js('document.querySelectorAll(".dag-node").length'), 6); assert.equal(await js('document.getElementById("run").disabled'), true);
+  assert.equal(await js('document.querySelectorAll("[data-template]").length'), 4);
+  assert.equal(await text('zoom-value'), '100%');
+  assert.deepEqual(await js(`Array.from(document.querySelectorAll('body *')).filter(e => e.getClientRects().length && [...e.childNodes].some(n => n.nodeType===3 && n.textContent.trim()) && parseFloat(getComputedStyle(e).fontSize)<13).map(e=>e.tagName+'.'+e.className)`), []);
+  await pause(100); fs.writeFileSync(path.join(output,'dag-editor.png'),(await win.webContents.capturePage()).toPNG());
   await click('connect-platform');await value('platform-url',bridgeOrigin);await value('platform-token','synthetic-platform-token');await js('document.getElementById("platform-form").requestSubmit()');await until(()=>js('!document.getElementById("platform-dialog").open && !document.getElementById("run").disabled'),'Platform connection');
   await js('document.querySelector(".dag-node[data-id=risks]").click()');await value('node-agent','agent-b');await js('document.getElementById("node-form").requestSubmit()');
   check('ordinary browser loads the complete app directly, connects to Platform and selects a per-node Agent without Desktop Bridge');
@@ -70,8 +74,20 @@ app.whenReady().then(async () => {
   await click('validate');
   check('invalid JSON workflows leave the current draft intact; exported workflows contain the actual graph and no bridge token');
   for (const [width, height] of [[1520,1100],[1050,900],[390,844]]) { win.setContentSize(width,height); await pause(100); assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'),true,'no outer overflow '+width); await click('fit'); await pause(80); fs.writeFileSync(path.join(output,'dag-'+width+'.png'),(await win.webContents.capturePage()).toPNG()); }
-  win.setContentSize(1520,1100); await js('document.documentElement.dataset.theme="dark"'); await pause(100); fs.writeFileSync(path.join(output,'dag-dark.png'),(await win.webContents.capturePage()).toPNG());
+  win.setContentSize(1520,1100); await js('document.documentElement.dataset.theme="dark"'); await pause(100); assert.equal(await js('getComputedStyle(document.documentElement).backgroundColor'), 'rgb(21, 25, 39)'); assert.equal(await js('getComputedStyle(document.querySelector(".canvas-title")).color'), 'rgb(220, 225, 239)'); fs.writeFileSync(path.join(output,'dag-dark.png'),(await win.webContents.capturePage()).toPNG());
   check('editor, node inspector and execution results fit desktop, narrow and mobile layouts');
+  await js('document.documentElement.dataset.theme="light"');
+  const { TEMPLATES } = await import(pathToFileURL(path.join(bundle, 'frontend/core/graph.mjs')));
+  for (const item of TEMPLATES) {
+    await js(`document.querySelector('[data-template="${item.id}"]').click()`);
+    await click('save'); await until(() => text('save-state').then(value => value === '已保存'), 'save template ' + item.id);
+    assert.equal(await js('document.querySelectorAll(".dag-node").length'), backend.store.value.graph.nodes.length);
+    await click('validate'); assert.match(await text('notice'), /检查通过/);
+    if (item.id === 'compare' || item.id === 'content') {
+      await click('fit'); await pause(80); fs.writeFileSync(path.join(output,'dag-template-'+item.id+'.png'),(await win.webContents.capturePage()).toPNG());
+    }
+  }
+  check('all four templates load, validate and persist through the editor');
   preview = await createServer({ directory: path.join(output,'preview-data'), preview:true, frontendRoot:path.join(bundle,'frontend'), env:{} }); const previewOrigin=await listen(preview); await win.loadURL(previewOrigin); await until(()=>js('document.body.dataset.ready === "true"'),'offline preview'); assert.equal(await js('document.getElementById("run").disabled'),true); await js('document.querySelector("[data-template=data]").click()'); await click('run'); await until(()=>js('document.getElementById("run-status").dataset.status === "succeeded"'),'offline data run'); assert.equal(execution,4);
   check('ordinary browser preview cannot run Agent nodes, but executes the real data-only workflow');
   assert.ok(browserRequests.every(url=>!url.includes('/__desktop/')),'no Desktop routes'); assert.ok(!fs.readFileSync(path.join(output,'data','workspace.json'),'utf8').includes('synthetic-platform-token'));

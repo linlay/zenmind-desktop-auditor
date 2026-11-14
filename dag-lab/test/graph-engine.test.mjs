@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { template, validateGraph, requireGraph } from '../frontend/core/graph.mjs';
+import { TEMPLATES, template, validateGraph, requireGraph } from '../frontend/core/graph.mjs';
 import { Store } from '../backend/store.mjs';
 import { Engine } from '../backend/engine.mjs';
 async function setup(t, getClient, configured = true) {
@@ -11,7 +11,7 @@ async function setup(t, getClient, configured = true) {
   const store = await new Store(dir).init(), engine = new Engine({ store, getClient, configured, defaultAgent: () => 'test-agent', agents: () => [{ key: 'test-agent' }] }); return { store, engine, dir };
 }
 test('templates are valid; cycles, duplicates, unknown nodes, incomplete branches and unsafe IDs are rejected', () => {
-  for (const kind of ['review', 'data', 'blank']) assert.equal(validateGraph(template(kind)).valid, true);
+  for (const kind of [...TEMPLATES.map(item => item.id), 'blank']) assert.equal(validateGraph(template(kind)).valid, true);
   const base = template();
   for (const mutate of [g => g.edges.push({ source: 'plan', target: 'extract' }), g => g.edges.push(g.edges[0]), g => g.nodes.push({ ...g.nodes[0] }), g => g.edges.push({ source: 'unknown', target: 'output' }), g => g.nodes[0].id = '__proto__', g => g.edges = [], g => g.nodes[1].config.outputSchema.type = 'string', g => g.nodes[1].config.message = '']) { const graph = structuredClone(base); mutate(graph); assert.equal(validateGraph(graph).valid, false); }
   const draft = template('blank'); draft.edges = []; assert.equal(validateGraph(draft, { draft: true }).valid, true); assert.equal(validateGraph(draft).valid, false);
@@ -71,4 +71,35 @@ test('a late successful Agent receipt after cancellation is never committed as o
   const run = await engine.start(template()); await started; await engine.cancel(run.id);
   release({ chatId: 'late-chat', status: 'success', output: { summary: 'late', items: [] } }); await engine.completion;
   assert.equal(run.status, 'cancelled'); assert.equal(run.nodes.extract.output, undefined); assert.equal(run.nodes.plan.status, 'skipped');
+});
+
+// Exercise every template through the real scheduler, including multi-output DAGs.
+test('all built-in DAGs preserve dependency outputs and execute each Agent exactly once', async t => {
+  for (const item of TEMPLATES) await t.test(item.id, async t => {
+    const calls = [];
+    const { engine } = await setup(t, async () => ({ execute: async args => {
+      calls.push(structuredClone(args));
+      return { chatId: 'template-chat-' + calls.length, status: 'success', output: { summary: 'node-' + calls.length, items: Object.keys(args.input.upstream) } };
+    } }));
+    const graph = template(item.id), run = await engine.start(graph); await engine.completion;
+    assert.equal(run.status, 'succeeded');
+    assert.equal(calls.length, graph.nodes.filter(node => node.type === 'agent').length);
+    assert.deepEqual(Object.keys(run.outputs).sort(), graph.nodes.filter(node => node.type === 'output').map(node => node.id).sort());
+    let index = 0;
+    for (const id of validateGraph(graph).order) {
+      const node = graph.nodes.find(node => node.id === id), parents = graph.edges.filter(edge => edge.target === id).map(edge => edge.source);
+      const upstream = Object.fromEntries(parents.map(parent => [parent, run.nodes[parent].output]));
+      assert.equal(run.nodes[id].status, 'succeeded');
+      if (node.type === 'agent') assert.deepEqual(calls[index++].input.upstream, upstream);
+      if (node.type === 'merge') assert.deepEqual(run.nodes[id].output, upstream);
+      if (node.type === 'output') assert.deepEqual(run.outputs[id], parents.length === 1 ? upstream[parents[0]] : upstream);
+    }
+  });
+});
+test('templates return independent editable graphs', () => {
+  for (const item of TEMPLATES) {
+    const first = template(item.id), second = template(item.id);
+    first.nodes[0].config.value = { modified: true }; first.edges.pop();
+    assert.notDeepEqual(first, second); assert.deepEqual(template(item.id), second);
+  }
 });

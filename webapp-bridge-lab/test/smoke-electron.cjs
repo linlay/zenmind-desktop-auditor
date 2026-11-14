@@ -22,6 +22,7 @@ const disabled = id => js(`document.getElementById(${JSON.stringify(id)}).disabl
 const cardStatus = method => js(`document.querySelector('[data-method="${method}"] .method-status').dataset.status`);
 const cardClick = method => js(`document.querySelector('[data-method="${method}"] .method-footer button').click()`);
 function check(name) { checks.push(name); console.log('PASS ' + name); }
+let mcpError = false, holdMcp = false, cancelledMcp = 0;
 let empty = false, holdEvents = false, holdExecute = false, cancelledExecutions = 0, sequence = 0, theme = 'light', selectedAgent = '', connectorExit = 0;
 function send(res, result, error) { res.writeHead(error ? 400 : 200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(error ? { ok: false, error } : { ok: true, result })); }
 function files(chat) {
@@ -43,8 +44,6 @@ app.whenReady().then(async () => {
   const { requestWebappPermission } = require(path.join(desktop, 'dist-electron/main/modules/desktop-actions/webapp-permissions.js'));
   const { executeNativeWebappAction } = require(path.join(desktop, 'dist-electron/main/modules/desktop-actions/webapp-native-actions.js'));
   const { resolveWebappAction } = require(path.join(desktop, 'dist-electron/shared/webapp-bridge.js'));
-  const imageSample = { ...catalog.find(item => item.path === 'assistant.image').args, requestId: 'bridge-lab-contract-check' };
-  assert.doesNotThrow(() => normalizeWebappImageRequest(imageSample));
   const access = catalog.find(item => item.path === 'desktop.requestAccess').args;
   assert.equal((await requestWebappPermission({}, { check: async () => {} }, { kind: 'webappPage' }, access.capability)).status, 'granted');
   const nativeOptions = { app: { getPath: () => output }, webs: { webappWindowManager: { getWindow: () => null, focus() {} } }, getMainWindow: () => null,
@@ -56,7 +55,7 @@ app.whenReady().then(async () => {
     const response = await executeNativeWebappAction(nativeOptions, resolveWebappAction(method), input, manifest.id);
     assert.equal(response.ok, true, method); validateResult(method, response.result, input);
   }
-  check('shipped image, compatibility-permission and native examples pass the real Desktop validators with isolated OS adapters');
+  check('compatibility-permission and native examples pass the real Desktop validators with isolated OS adapters');
   const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve('http://127.0.0.1:' + server.address().port)));
   bridge = http.createServer(async (req, res) => {
     try {
@@ -65,7 +64,7 @@ app.whenReady().then(async () => {
       const { action, args } = input;
       assert.ok(['Bearer synthetic-page-grant', 'Bearer synthetic-backend-grant'].includes(req.headers.authorization));
       let result;
-      if (action === 'desktop.capabilities.list') result = { bridgeVersion: 2, capabilities: [{ id: 'assistant.execute', status: 'available', declared: true, permission: 'not_required' }] };
+      if (action === 'desktop.capabilities.list') result = { bridgeVersion: 2, capabilities: [{ id: 'agent.execute', status: 'available', declared: true, permission: 'not_required' }] };
       else if (action === 'desktop.chat.open') { assert.equal(req.headers.authorization, 'Bearer synthetic-page-grant'); assert.ok(typeof args.chatId === 'string' && args.chatId); result = { chatId: args.chatId, status: 'opened' }; }
       else if (action === 'desktop.copilot.open' || action === 'desktop.copilot.close') { assert.equal(req.headers.authorization, 'Bearer synthetic-page-grant'); result = { open: action.endsWith('.open') }; }
       else if (action === 'desktop.theme.get') result = { themeMode: theme, resolvedTheme: theme };
@@ -74,6 +73,13 @@ app.whenReady().then(async () => {
       else if (action === 'desktop.requestAccess') result = await requestWebappPermission({}, { check: async () => {} }, { kind: 'webappPage' }, args.capability, args.connectorId, args.adapter);
       else if (nativePaths.includes(action)) { const response = await executeNativeWebappAction(nativeOptions, resolveWebappAction(action), args, manifest.id); assert.equal(response.ok, true); result = response.result; }
       else if (action === 'assistant.image') { normalizeWebappImageRequest(args); result = { requestId: args.requestId, chatId: 'image-fixture-chat', runId: 'image-fixture-run', images: [{ mimeType: 'image/png', dataUrl: 'data:image/png;base64,fixture' }] }; }
+      else if (action === 'mcp.invoke') {
+        assert.equal(args.url, 'https://mcp.example.test/mcp'); assert.equal(args.toolName, 'search');
+        assert.deepEqual(args.arguments, {query:'fixture'}); assert.equal(args.auth, 'sso');
+        assert.equal('signal' in args, false);
+        if (holdMcp) { res.on('close', () => { cancelledMcp++; }); return; }
+        result = {mcp:{content:[{type:'text',text:'MCP fixture'}],structuredContent:{matches:1},isError:mcpError}};
+      }
       else if (action === 'connector.list') result = { items: empty ? [] : [{ connectorId: 'fixture', name: 'Fixture' }] };
       else if (action === 'connector.describe') { assert.equal(args.connectorId, 'fixture'); result = { connectorId: 'fixture', revision: '1', adapters: ['cli'], components: [] }; }
       else if (action === 'connector.invoke') { assert.equal(args.connectorId, 'fixture'); assert.equal(args.adapter, 'cli'); result = { connectorId: 'fixture', adapter: 'cli', invocationId: 'inv-1', credentialRevision: 'r1', exitCode: connectorExit, stdout: connectorExit ? '' : 'Fixture usage', stderr: connectorExit ? 'fixture command failed' : '' }; }
@@ -82,13 +88,13 @@ app.whenReady().then(async () => {
       else if (action === 'kanban.boards.list') result = { items: [], projects: [], cloudAvailable: false };
       else if (action === 'kanban.issues.list') result = { items: empty ? [] : [{ id: 'issue-1', title: 'First issue' }, { id: 'issue-2', title: 'Second issue' }], cloudAvailable: false };
       else if (action === 'kanban.issues.get') { assert.ok(['issue-1', 'issue-2'].includes(args.issueId)); result = { issue: { id: args.issueId, title: args.issueId === 'issue-1' ? 'First issue' : 'Second issue' } }; }
-      else if (action === 'assistant.agents.list') result = {items:[{agentKey:'helper',name:'Helper'},{agentKey:'executor',name:'Executor'}],defaultAgentKey:selectedAgent || 'helper'};
-      else if (action === 'assistant.chat') {
+      else if (action === 'agent.list') result = {items:[{agentKey:'helper',name:'Helper'},{agentKey:'executor',name:'Executor'}],defaultAgentKey:selectedAgent || 'helper'};
+      else if (action === 'agent.query') {
         assert.deepEqual(args.skillIds || [], []); sequence++;
         const chat = { chatId: 'chat-' + sequence, runId: 'run-' + sequence, wantsFiles: args.message.includes('artifact_publish'), published: false, terminal: !args.background };
         chats.set(chat.chatId, chat);
         result = args.background ? { accepted: true, chatId: chat.chatId, runId: chat.runId } : { text: 'Bridge Lab 连接成功。', agentKey: selectedAgent || 'helper', chatId: chat.chatId, runId: chat.runId };
-      } else if (action === 'assistant.events') {
+      } else if (action === 'agent.events') {
         const chat = [...chats.values()].find(chat => chat.runId === args.runId); assert.ok(chat, 'Run must have been created by the app.');
         const complete = () => {
           if (res.destroyed) return;
@@ -98,13 +104,13 @@ app.whenReady().then(async () => {
         if (holdEvents) { const timer = setTimeout(() => { timers.delete(timer); complete(); }, 10000); timers.add(timer); res.on('close', () => { clearTimeout(timer); timers.delete(timer); }); }
         else complete();
         return;
-      } else if (action === 'assistant.stop') { const chat = [...chats.values()].find(chat => chat.runId === args.runId); assert.ok(chat); chat.interrupted = true; result = { stopped: true }; }
-      else if (action === 'assistant.execute') {
+      } else if (action === 'agent.interrupt') { const chat = [...chats.values()].find(chat => chat.runId === args.runId); assert.ok(chat); chat.interrupted = true; result = { stopped: true }; }
+      else if (action === 'agent.execute') {
         if ((args.agentKey || selectedAgent) !== 'executor') return send(res, null, { code: 'assistant_agent_unsupported', message: 'result_submit unavailable' });
         if (holdExecute) { res.on('close', () => { cancelledExecutions++; }); return; }
         assert.equal(args.outputSchema.type, 'object'); assert.equal(args.skillIds, undefined); if(args.agentKey !== undefined) assert.equal(args.agentKey,'executor');
         const chatId = 'execute-' + (++sequence); chats.set(chatId, { chatId, published: false });
-        result = { chatId, status: 'success', output: { amount: 128 } };
+        result = { chatId, status: 'success', output: { amount: args.input?.targetOrderId==='ZM-20261110-2048'?576.8:128 } };
       } else if (action.startsWith('artifact.')) {
         const chat = chats.get(args.chatId); assert.ok(chat, 'Artifacts require an actually returned Chat ID.');
         const items = files(chat);
@@ -137,21 +143,29 @@ app.whenReady().then(async () => {
   win.webContents.on('console-message', event => { if (event.level === 'error' || event.level === 3) errors.push(event.message); });
   await win.loadURL(gateway.webUrl); await until(() => js('document.body.dataset.ready === "true"'), 'ready');
   assert.equal(await cardStatus('desktop.capabilities.list'), 'passed');
-  assert.equal(await js('[...document.querySelectorAll(".method-card .output")].every(element=>!element.closest("details")&&element.getBoundingClientRect().height>0)'), true);
+  assert.equal(await js('document.querySelector(\'[data-method="mcp.invoke"] .output\').hidden'),true);
+  assert.equal(await js('document.querySelector(\'[data-method="desktop.capabilities.list"] .output\').hidden'),false);
+  assert.equal(await js('document.querySelectorAll("#chat-agent,#execute-agent").length'),2);
   assert.equal(await disabled('artifact-inspect'), true); assert.equal(await disabled('refresh-artifacts'), true); assert.equal(await disabled('stop-run'), true);
   assert.ok(!(await js('[...document.querySelectorAll("#backend-action option")].map(option=>option.value)')).includes('artifact.open'));
   check('initial workflow explains prerequisites and never exposes page-only methods in the backend workbench');
+  assert.equal(await js('document.querySelectorAll(".method-card .card-disclosure").length===document.querySelectorAll(".method-card").length'),true);
+  assert.equal(await js('document.getElementById("execute-result").hidden'),true);
+  await js('(()=>{const d=document.getElementById("execute-result").closest(".card-disclosure");d.open=false;d.querySelector("summary").click()})()');
+  assert.equal(await js('document.getElementById("execute-result").closest(".card-disclosure").open'),true);
+  assert.deepEqual(await js(`(async()=>{const {renderSkillRows}=await import('./compact-ui.mjs');const container=document.createElement('div');renderSkillRows(container,[{skillId:'a',agentHasSkill:true},{skillId:'b'},{skillId:'c'}],new Set(['b','c']),new Set());for(const input of container.querySelectorAll('input'))input.click();return {selected:[...container.querySelectorAll('input:checked')].map(e=>e.value),mounted:container.firstChild.textContent,readOnly:container.firstChild.querySelector('input')===null}})()`),{selected:['b','c'],mounted:'a已挂载',readOnly:true});
   const automaticStart = calls.length; await click('run-all'); await until(() => disabled('run-all').then(value => !value), 'one-click suite');
   assert.match(await content('suite-status'), /本轮完成/); assert.match(await content('suite-status'), /失败 0/);
   assert.ok(calls.slice(automaticStart).some(row => row.transport === 'backend' && row.action === 'connector.describe'));
-  assert.ok(calls.slice(automaticStart).every(row => !['assistant.chat', 'assistant.execute', 'connector.invoke', 'desktop.chat.open', 'desktop.copilot.open', 'desktop.copilot.close', 'desktop.theme.set'].includes(row.action)));
+  assert.ok(calls.slice(automaticStart).every(row => !['agent.query', 'agent.execute', 'connector.invoke', 'mcp.invoke', 'desktop.chat.open', 'desktop.copilot.open', 'desktop.copilot.close', 'desktop.theme.set'].includes(row.action)));
+  assert.match(await content('suite-status'), /实际执行 \d+ 项/);assert.equal(await js('document.getElementById("suite-details").open'),true);assert.ok(await js('document.querySelectorAll("#suite-results details").length>0'));await js('document.getElementById("suite-show-all").click()');
   assert.match(await content('suite-results'), /需手动/); assert.match(await content('suite-results'), /预留/);
   await pause(100); fs.writeFileSync(path.join(output, 'one-click.png'), (await win.webContents.capturePage()).toPNG());
   check('one-click checks page/backend inventories and HTTP/WS through the real gateway without invoking manual UI or model methods');
   const before = calls.length; await click('run-page'); await until(() => disabled('run-page').then(value => !value), 'read-only self check');
   assert.equal(await cardStatus('connector.describe'), 'passed'); assert.equal(await cardStatus('kanban.issues.get'), 'passed');
   assert.equal(await cardStatus('skill.list'), 'passed'); assert.equal(await cardStatus('skill.describe'), 'passed'); assert.equal(await cardStatus('desktop.window.close'), 'reserved');
-  assert.ok(calls.slice(before).every(row => !['assistant.chat', 'assistant.execute', 'connector.invoke', 'desktop.theme.set'].includes(row.action)));
+  assert.ok(calls.slice(before).every(row => !['agent.query', 'agent.execute', 'connector.invoke', 'mcp.invoke', 'desktop.theme.set'].includes(row.action)));
   assert.equal(await js('document.querySelectorAll(".method-status[data-status=failed]").length'), 0);
   check('read-only self check uses real inventory IDs, skips absent fixtures and performs no model calls or writes');
   await js('const editor=document.querySelector(\'[data-method="kanban.issues.get"] textarea\');editor.value=JSON.stringify({issueId:"stale-manual-id"});editor.dispatchEvent(new Event("input"))');
@@ -174,7 +188,9 @@ app.whenReady().then(async () => {
   assert.equal(await disabled('skill-load'),false);
   await js('document.getElementById("skill").scrollIntoView()');await pause(50);fs.writeFileSync(path.join(output,'skill-inline.png'),(await win.webContents.capturePage()).toPNG());
   await click('load-skills');await until(()=>content('chat-text').then(value=>value.includes('已读取 2 项技能')),'workspace skill discovery');
-  assert.equal(await js('[...document.getElementById("chat-skills").options].every(option=>option.disabled)'),true);
+  assert.equal(await js('document.querySelectorAll("#chat-skills input").length===0'),true);
+  assert.match(await content('chat-skills-note'),/无可手动附加/);
+  await js(`(()=>{const before=document.getElementById('chat-skills');const m=before.querySelector('input');if(m)throw Error('undeclared skill is selectable')})()`);
   check('skill load invokes real SDK methods in the default package, selects actual IDs and displays details without expanding');
   empty = true; await click('run-page'); await until(() => disabled('run-page').then(value => !value), 'empty inventory');
   assert.equal(await disabled('connector-describe'), true); assert.equal(await cardStatus('connector.describe'), 'skipped'); empty = false;
@@ -184,9 +200,19 @@ app.whenReady().then(async () => {
   await cardClick('connector.invoke'); await until(() => cardStatus('connector.invoke').then(value => value === 'passed'), 'connector execution');
   connectorExit = 7; await cardClick('connector.invoke'); await until(() => cardStatus('connector.invoke').then(value => value === 'business-failed'), 'connector nonzero exit'); connectorExit = 0;
   check('resource selectors populate dependent parameters and nonzero connector exits are not counted as success');
-  await cardClick('assistant.image'); await until(() => cardStatus('assistant.image').then(value => value === 'passed'), 'image example request');
+  assert.equal(await js(`document.querySelector('[data-method="mcp.invoke"] .method-footer button').disabled`), true);
+  await js(`{const editor=document.querySelector('[data-method="mcp.invoke"] textarea');editor.value=JSON.stringify({url:'https://mcp.example.test/mcp',toolName:'search',arguments:{query:'fixture'},auth:'sso'});editor.dispatchEvent(new Event('input'));}`);
+  await cardClick('mcp.invoke'); await until(()=>cardStatus('mcp.invoke').then(value=>value==='passed'),'page remote MCP');
+  mcpError=true;await cardClick('mcp.invoke');await until(()=>cardStatus('mcp.invoke').then(value=>value==='business-failed'),'MCP business error');mcpError=false;
+  holdMcp=true;const mcpBefore=calls.filter(row=>row.action==='mcp.invoke').length;
+  await cardClick('mcp.invoke');await until(()=>calls.filter(row=>row.action==='mcp.invoke').length>mcpBefore,'pending MCP');
+  await js(`document.querySelector('[data-method="mcp.invoke"] .method-footer .danger').click()`);
+  await until(()=>cardStatus('mcp.invoke').then(value=>value==='cancelled'),'MCP card cancellation');
+  await until(()=>cancelledMcp>0,'MCP upstream cancellation');holdMcp=false;
+  check('remote MCP card accepts URL without connector prerequisites, preserves business errors and cancels upstream');
+
   for (const method of nativePaths.filter(method => method !== 'desktop.microphone.getPermission')) { await cardClick(method); await until(() => cardStatus(method).then(value => value === (['desktop.browser.openExternal', 'desktop.clipboard.writeText', 'desktop.notification.show'].includes(method) ? 'observe' : 'passed')), method); }
-  check('page SDK sends complete image requests and native calls reach actual handlers without opening real OS dialogs');
+  check('page SDK native calls reach actual handlers without opening real OS dialogs');
   await click('chat-sync'); await until(() => disabled('chat-sync').then(value => !value), 'sync chat');
   assert.match(await content('chat-text'), /连接成功/); assert.equal(await disabled('stop-run'), true);
   const plainChat = [...chats.values()].at(-1).chatId;
@@ -211,14 +237,14 @@ app.whenReady().then(async () => {
   assert.equal(await js('JSON.parse(document.getElementById("execute-input").value).source.chatId'), preparedChat);
   assert.equal(await js('JSON.parse(document.getElementById("execute-input").value).text'), second.text);
   check('one explicit preparation creates and publishes files before list, pagination, exact Run selection, content, preview and save tests');
-  await click('chat-background'); await until(() => cardStatus('assistant.subscribe').then(value => value === 'passed'), 'background completion');
-  holdEvents = true; const eventsBefore = calls.filter(row => row.action === 'assistant.events').length;
-  await click('chat-background'); await until(() => calls.filter(row => row.action === 'assistant.events').length > eventsBefore, 'pending subscription');
+  await click('chat-background'); await until(() => cardStatus('agent.observe').then(value => value === 'passed'), 'background completion');
+  holdEvents = true; const eventsBefore = calls.filter(row => row.action === 'agent.events').length;
+  await click('chat-background'); await until(() => calls.filter(row => row.action === 'agent.events').length > eventsBefore, 'pending subscription');
   assert.equal(await disabled('chat-sync'), true); assert.equal(await disabled('execute-run'), true);
-  const stopBefore = calls.filter(row => row.action === 'assistant.stop').length;
-  await click('abort-subscription'); await until(() => cardStatus('assistant.subscribe').then(value => value === 'skipped'), 'unsubscribe');
-  assert.equal(calls.filter(row => row.action === 'assistant.stop').length, stopBefore);
-  holdEvents = false; await click('stop-run'); await until(() => calls.filter(row => row.action === 'assistant.stop').length > stopBefore, 'stop');
+  const stopBefore = calls.filter(row => row.action === 'agent.interrupt').length;
+  await click('abort-subscription'); await until(() => cardStatus('agent.observe').then(value => value === 'skipped'), 'unsubscribe');
+  assert.equal(calls.filter(row => row.action === 'agent.interrupt').length, stopBefore);
+  holdEvents = false; await click('stop-run'); await until(() => calls.filter(row => row.action === 'agent.interrupt').length > stopBefore, 'stop');
   check('background Run controls only use returned background identities; unsubscribe does not stop a Run');
   await click('execute-run'); await until(() => disabled('execute-run').then(value => !value), 'unsupported execute');
   assert.match(await content('execute-result'), /请选择.*Native Agent/);
@@ -233,17 +259,21 @@ app.whenReady().then(async () => {
   await setValue('artifact-chat', executedChat); await click('refresh-artifacts'); await until(() => content('artifact-readiness').then(value => value.includes('尚无已发布文件')), 'execute without artifacts');
   assert.equal(await disabled('artifact-inspect'), true);
   await setValue('artifact-chat', preparedChat); assert.equal(await disabled('artifact-inspect'), false);
-  const countExecute = calls.filter(row => row.action === 'assistant.execute').length; holdExecute = true;
-  await click('execute-run'); await until(() => calls.filter(row => row.action === 'assistant.execute').length > countExecute, 'pending execute');
+  const countExecute = calls.filter(row => row.action === 'agent.execute').length; holdExecute = true;
+  await click('execute-run'); await until(() => calls.filter(row => row.action === 'agent.execute').length > countExecute, 'pending execute');
   await click('execute-cancel'); await until(() => disabled('execute-run').then(value => !value), 'execute cancellation'); await until(() => cancelledExecutions > 0, 'upstream cancelled'); holdExecute = false;
   await setValue('execute-input', ''); await click('execute-run'); await until(() => disabled('execute-run').then(value => !value), 'optional execute input');
-  assert.equal(Object.hasOwn(calls.filter(row => row.action === 'assistant.execute').at(-1).args, 'input'), false);
+  assert.equal(Object.hasOwn(calls.filter(row => row.action === 'agent.execute').at(-1).args, 'input'), false);
   check('execute preserves selected published Chat, cannot manufacture artifacts, and cancellation disconnects the real SDK request');
   await setValue('agent-channel', 'backend'); assert.equal(await disabled('chat-sync'), true);
   await js('document.getElementById("agent-backend-writes").checked=true;document.getElementById("agent-backend-writes").dispatchEvent(new Event("change"))');
   assert.equal(await js('document.getElementById("backend-writes").checked'), true);
+  await cardClick('mcp.invoke');await until(()=>cardStatus('mcp.invoke').then(value=>value==='passed'),'backend remote MCP');
+  assert.ok(calls.some(row=>row.action==='mcp.invoke'&&row.transport==='backend'));
+  check('remote MCP uses the same URL contract through the managed backend');
+
   await click('artifact-inspect'); await until(() => calls.some(row => row.transport === 'backend' && row.action === 'artifact.read' && row.args.chatId === preparedChat), 'backend reading page chat');
-  await click('chat-background'); await until(() => cardStatus('assistant.subscribe').then(value => value === 'passed'), 'backend background');
+  await click('chat-background'); await until(() => cardStatus('agent.observe').then(value => value === 'passed'), 'backend background');
   await click('execute-run'); await until(() => disabled('execute-run').then(value => !value), 'backend execute'); assert.match(await content('execute-result'), /128/);
   await click('backend-read-check'); await until(() => disabled('backend-read-check').then(value => !value), 'backend inventory');
   assert.equal(await cardStatus('skill.list'),'passed');
@@ -263,7 +293,7 @@ app.whenReady().then(async () => {
   const backendPrepared = [...chats.values()].filter(chat => chat.wantsFiles).at(-1).chatId;
   await click('artifact-inspect'); await until(() => calls.some(row => row.transport === 'backend' && row.action === 'artifact.read' && row.args.chatId === backendPrepared), 'backend prepared content');
   await click('artifact-preview'); await until(() => calls.some(row => row.transport === 'page' && row.action === 'artifact.open' && row.args.chatId === backendPrepared), 'page preview of backend chat');
-  assert.ok(calls.filter(row => row.action.startsWith('assistant.agents.')).every(row => row.action === 'assistant.agents.list'));
+  assert.ok(calls.filter(row => row.action.startsWith('assistant.agents.')).every(row => row.action === 'agent.list'));
   check('both SDKs share only app-owned Chat results; backend preparation can be read and previewed via the page without new host interfaces');
   await click('ws-connect'); await until(() => content('ws-state').then(value => value === '已连接'), 'WS connected');
   await click('ws-send'); await until(() => content('ws-result').then(value => value.includes('收到：Hello')), 'WS echo'); await click('ws-close'); await until(() => content('ws-state').then(value => value === '已关闭'), 'WS closed');
@@ -281,20 +311,55 @@ app.whenReady().then(async () => {
   check('default report includes the complete test plan and diagnostics while excluding business bodies and backend credentials');
   assert.deepEqual(await js('[...document.querySelectorAll("#navigation a")].slice(0,4).map(e=>e.textContent)'), ['00总览','01准备','02智能体','03连接器']);
   assert.equal(await js('document.querySelectorAll(".nav-help").length===document.querySelectorAll("#navigation a").length'),true);
-  for(const group of ['overview','workflow','assistant','connector','skill','artifact','kanban','config','appearance','native','auth','reserved','backend']) {
+  for(const group of ['overview','workflow','agent','connector','skill','artifact','kanban','config','appearance','native','auth','reserved','backend']) {
     await js(`document.querySelector('.nav-help[data-menu="${group}"]').click()`);
     assert.equal(await js('document.getElementById("menu-help-dialog").open'),true);
     assert.ok((await content('menu-help-body')).includes('.'));
     await click('menu-help-close');
   }
-  await js('document.querySelector(".nav-help[data-menu=assistant]").click()');
-  assert.match(await content('menu-help-body'), /assistant.agents.list/);assert.match(await content('menu-help-body'), /agentKey/);
-  fs.writeFileSync(path.join(output,'bridge-menu-help.png'),(await win.webContents.capturePage()).toPNG());await click('menu-help-close');
-  await setValue('assistant-agent','executor');
+  await js('document.querySelector(".nav-help[data-menu=agent]").click()');
+  assert.match(await content('menu-help-body'), /agent.list/);assert.match(await content('menu-help-body'), /agentKey/);
+  const helpCalls=calls.length;
+  await js(`document.querySelector('#menu-help-list [data-method="agent.execute"]').click()`);
+  assert.match(await content('menu-help-detail'),/outputSchema/);assert.match(await content('menu-help-detail'),/status/);assert.match(await content('menu-help-detail'),/出参/);
+  assert.equal(await js('document.querySelectorAll("#menu-help-list .selected").length'),1);
+  await click('menu-help-close');
+  await js('document.querySelector(".nav-help[data-menu=connector]").click()');
+  await js(`document.querySelector('#menu-help-list [data-method="connector.describe"]').click()`);
+  assert.match(await content('menu-help-detail'),/connectorId/);assert.match(await content('menu-help-detail'),/revision/);
+  assert.equal(calls.length,helpCalls,'Reading function documentation must not invoke SDK methods');
+  for(const [theme,width] of [['light',1440],['dark',1440],['light',390]]) {
+    await js(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);win.setContentSize(width,1080);await pause(100);
+    assert.equal(await js('(()=>{const d=document.getElementById("menu-help-dialog");return d.scrollWidth<=d.clientWidth+1&&d.getBoundingClientRect().width<=innerWidth})()'),true);
+    if(width===1440)assert.equal(await js('document.getElementById("menu-help-list").getBoundingClientRect().bottom<=document.getElementById("menu-help-detail").getBoundingClientRect().top+1'),true);
+    fs.writeFileSync(path.join(output,`bridge-menu-help-${theme}-${width}.png`),(await win.webContents.capturePage()).toPNG());
+  }
+  win.setContentSize(1440,1080);await click('menu-help-close');
+  await js('document.querySelector(".nav-help[data-menu=reserved]").click()');assert.match(await content('menu-help-detail'),/Promise<never>/);assert.match(await content('menu-help-detail'),/not_implemented/);await click('menu-help-close');
+  check('stacked bridge reference selects one function, describes inputs/outputs without calls and fits light/dark/mobile layouts');
+  await setValue('chat-agent','helper');
+  await setValue('execute-agent','executor');
+  assert.equal(await js('document.getElementById("chat-agent").value'),'helper');
+  assert.equal(await js('document.getElementById("execute-agent").value'),'executor');
+  await js(`(async()=>{const {executeExample}=await import('./demo-data.mjs');document.getElementById('execute-input').value=JSON.stringify(executeExample.input);document.getElementById('execute-message').value=executeExample.message})()`);
   await click('execute-run');await until(()=>disabled('execute-run').then(value=>!value),'explicit agent execute');
-  assert.ok(calls.some(row=>row.action==='assistant.execute'&&row.args.agentKey==='executor'));
-  await setValue('assistant-agent','');
+  assert.ok(calls.some(row=>row.action==='agent.execute'&&row.args.agentKey==='executor'&&row.args.input.text.length>700));
+  assert.match(await content('execute-result'),/576.8/);
+  assert.equal(await js('document.body.innerText.includes("assistant.")||document.body.innerText.includes("02 / ASSISTANT")'),false);
+  assert.equal(await js('(()=>{const r=document.querySelector(".nav-row"),a=r.querySelector("a"),b=r.querySelector(".nav-help");return Math.abs(r.getBoundingClientRect().width-a.getBoundingClientRect().width)<1&&getComputedStyle(b).borderTopWidth==="0px"})()'),true);
+  await click('chat-sync');await until(()=>disabled('chat-sync').then(value=>!value),'separate chat Agent');
+  assert.ok(calls.some(row=>row.action==='agent.query'&&row.args.agentKey==='helper'));
+  assert.equal(await js('document.getElementById("execute-agent").value'),'executor');
+  await js(`document.querySelector('#navigation a[href="#agent"]').click();document.querySelector('.nav-help[data-menu=agent]').focus()`);
+  await pause(150);fs.writeFileSync(path.join(output,'agent-selectors-and-menu.png'),(await win.webContents.capturePage()).toPNG());
+  await setValue('execute-agent','');
   check('ordered menu help dialogs describe bridge parameters and selected Agent reaches new execute requests');
+  win.setContentSize(1440,500);await pause(100);
+  assert.equal(await js('Math.round(document.querySelector(".sidebar").getBoundingClientRect().width)'),195);
+  assert.equal(await js('[...document.querySelectorAll(".workspace-grid,.cards")].every(e=>getComputedStyle(e).gridTemplateColumns.split(" ").length===1)'),true);
+  await js('document.getElementById("navigation").scrollTop=60');await pause(80);assert.equal(await js('document.getElementById("navigation").classList.contains("is-scrolling")'),true);await pause(800);assert.equal(await js('document.getElementById("navigation").classList.contains("is-scrolling")'),false);
+  win.setContentSize(1440,1080);await js('scrollTo(0,0)');await pause(80);fs.writeFileSync(path.join(output,'compact-sidebar-single-column.png'),(await win.webContents.capturePage()).toPNG());
+  check('sidebar is 20 percent narrower, details use one column, and scrollbar fades after scrolling');
   const preview = createLabServer({ preview: true, frontendRoot: path.join(bundle, 'frontend') }); const previewOrigin = await listen(preview);
   await win.loadURL(previewOrigin); await until(() => js('document.body.dataset.ready === "true"'), 'preview ready');
   assert.equal(await js('document.body.dataset.disconnected'), 'true'); assert.equal(await disabled('prepare-artifacts'), true); await preview.closeLab();

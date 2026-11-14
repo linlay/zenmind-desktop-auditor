@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 2,
+  "id": "webapp-8a69cbd27f4130e5",
+  "key": "auth-lab-qiuer",
+  "label": "Auth Lab Qiuer",
+  "version": "0.1.14",
+  "target": "any",
+  "appConfig": {
+    "purpose": "OIDC and Desktop OneID sign-in verification"
+  },
+  "frontend": {
+    "root": "frontend",
+    "index": "index.html",
+    "routeConfig": {
+      "backendPrefixes": [
+        "/api"
+      ]
+    }
+  },
+  "backend": {
+    "command": {
+      "type": "electron-node",
+      "entry": "backend/server.mjs"
+    },
+    "health": {
+      "type": "http",
+      "path": "/api/health",
+      "startupTimeoutMs": 10000
+    },
+    "shutdownTimeoutMs": 3000
+  }
+}

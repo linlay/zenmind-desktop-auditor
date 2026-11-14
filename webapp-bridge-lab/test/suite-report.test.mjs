@@ -5,7 +5,7 @@ import { buildReport } from '../frontend/report.mjs';
 import { catalog } from '../frontend/catalog.mjs';
 import { validateResult, Workflow } from '../frontend/workflow.mjs';
 
-const values = path => path === 'assistant.agents.list' ? {items:[],defaultAgentKey:'helper'} : path === 'desktop.capabilities.list' ? { bridgeVersion: 2, capabilities: [] }
+const values = path => path === 'agent.list' ? {items:[],defaultAgentKey:'helper'} : path === 'desktop.capabilities.list' ? { bridgeVersion: 2, capabilities: [] }
   : ['auth.isAvailable', 'desktop.capabilities.has'].includes(path) ? true
   : path.endsWith('.list') ? { items: [] }
   : path === 'desktop.theme.get' ? { themeMode: 'system', resolvedTheme: 'light' }
@@ -20,7 +20,7 @@ test('one-click suite calls only read methods; empty directories block details a
   assert.deepEqual(first.summary, second.summary);
   assert.ok(calls.every(call => catalog.find(def => def.path === call.path).mode === 'read'));
   for (const check of first.checks.filter(check => ['connector.describe', 'skill.describe', 'kanban.issues.get'].includes(check.method))) { assert.equal(check.status, 'blocked'); assert.equal(check.executed, false); }
-  for (const method of ['desktop.chat.open', 'desktop.copilot.open', 'desktop.copilot.close', 'assistant.chat', 'assistant.execute', 'connector.invoke']) assert.ok(first.checks.some(check => check.method === method && check.status === 'manual' && !check.executed));
+  for (const method of ['desktop.chat.open', 'desktop.copilot.open', 'desktop.copilot.close', 'agent.query', 'agent.execute', 'connector.invoke', 'mcp.invoke']) assert.ok(first.checks.some(check => check.method === method && check.status === 'manual' && !check.executed));
   assert.ok(first.checks.filter(check => check.kind === 'reserved').every(check => !check.executed));
 });
 
@@ -45,7 +45,7 @@ test('stop cancels a pending test and leaves later tests unexecuted; timeout pre
 });
 
 test('default report excludes business bodies and error messages; optional details redact nested credentials', () => {
-  const input = { records: [{ id: 'assistant.execute', status: 'failed', request: { text: 'PRIVATE BODY', nested: { accessToken: 'fixture-secret' } }, result: { output: 'PRIVATE RESULT' }, error: { code: 'fixture', message: 'PRIVATE ERROR Bearer fixture-secret' } }], contract: { sdkSha256: 'hash' }, workflow: [{ privateText: 'PRIVATE FLOW' }], events: ['PRIVATE EVENT'], suite: { state: 'completed', checks: [{ method: 'assistant.execute', kind: 'manual', status: 'manual', executed: false, result: 'PRIVATE RESULT', reason: 'PRIVATE REASON' }] } };
+  const input = { records: [{ id: 'agent.execute', status: 'failed', request: { text: 'PRIVATE BODY', nested: { accessToken: 'fixture-secret' } }, result: { output: 'PRIVATE RESULT' }, error: { code: 'fixture', message: 'PRIVATE ERROR Bearer fixture-secret' } }], contract: { sdkSha256: 'hash' }, workflow: [{ privateText: 'PRIVATE FLOW' }], events: ['PRIVATE EVENT'], suite: { state: 'completed', checks: [{ method: 'agent.execute', kind: 'manual', status: 'manual', executed: false, result: 'PRIVATE RESULT', reason: 'PRIVATE REASON' }] } };
   const minimal = JSON.stringify(buildReport(input));
   assert.ok(!minimal.includes('PRIVATE')); assert.ok(!minimal.includes('fixture-secret'));
   const detailed = JSON.stringify(buildReport({ ...input, details: true }));

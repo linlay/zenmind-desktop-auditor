@@ -3,7 +3,7 @@
   "id": "webapp-72eb6f709c8a4d15",
   "key": "bridge-lab",
   "label": "Bridge Lab",
-  "version": "0.4.0",
+  "version": "0.4.4",
   "target": "any",
   "appConfig": {
     "purpose": "Desktop Bridge capability verification",
