@@ -3,9 +3,9 @@ import { agentAliases } from './bridge-reference.mjs';
 const card = (path, group, args = {}, mode = 'manual', note = '') => ({ path, group, args, mode, note });
 export const groups = [
   ['overview', '总览', '00'], ['workflow', '准备', '01'], ['agent', '智能体', '02'], ['connector', '连接器', '03'],
-  ['skill', '技能', '04'], ['artifact', '产物', '05'], ['kanban', '看板', '06'],
-  ['config', '配置与能力', '07'], ['appearance', '主题与语言', '08'], ['native', '桌面原生能力', '09'],
-  ['auth', '身份交换', '10'], ['reserved', '预留接口', '11'], ['backend', '后端通道', '12']
+  ['tool', '平台工具', '04'], ['skill', '技能', '05'], ['artifact', '产物', '06'], ['kanban', '看板', '07'],
+  ['config', '配置与能力', '08'], ['appearance', '主题与语言', '09'], ['native', '桌面原生能力', '10'],
+  ['auth', '身份交换', '11'], ['reserved', '预留接口', '12'], ['backend', '后端通道', '13']
 ];
 export const catalog = [
   card('agent.list', 'agent', {}, 'read', '读取实际可用智能体和宿主默认智能体；不返回提示词、路径或凭据。'),
@@ -23,6 +23,9 @@ export const catalog = [
   card('connector.invoke', 'connector', { connectorId: '', adapter: 'cli', args: ['--help'] }, 'manual', 'CLI / MCP 可能产生写操作；运行前核对参数。MCP 使用 component、toolName、arguments。'),
   card('mcp.invoke', 'connector', { url: '', toolName: '', arguments: {}, auth: 'sso' }, 'manual', '免安装远程 MCP：填写真实 URL 和工具名，无需连接器列表或 describe。Platform 执行并注入 SSO；目标会收到账号凭据。auth:none 不发送身份。取消或超时后先核对外部结果，不自动重试。'),
   card('desktop.authenticateConnector', 'connector', { connectorId: '' }, 'manual', '需要真实点击；授权后手动重试原请求。'),
+  card('tool.list', 'tool', {}, 'read'),
+  card('tool.invoke', 'tool', { toolName: 'image_generate', arguments: { prompt: '画一只纸折的小鸟。' } }, 'manual',
+    '直接调用图片生成、图片识别或语音合成。使用「准备」中选择的通道，执行前从该通道加载可用工具。'),
   card('skill.list', 'skill', {}, 'read'), card('skill.describe', 'skill', { skillId: '' }, 'read'),
   ...['list', 'get', 'read', 'open', 'saveAs'].map(method => card('artifact.' + method, 'artifact',
     method === 'list' ? { chatId: '', limit: 20 } : { chatId: '', artifactId: '' },
@@ -33,6 +36,8 @@ export const catalog = [
   card('desktop.capabilities.list', 'config', {}, 'read'),
   card('desktop.capabilities.has', 'config', 'agent.execute', 'read'),
   card('desktop.chat.open', 'native', { chatId: '' }, 'manual', '在主工作区打开指定 Chat 的只读历史弹窗，不发起 Run。可使用本应用 chat / execute 返回的 Chat ID；也可填写待查看的真实 Chat ID。独立窗口和后台应用不可用。'),
+  card('desktop.chat.embed', 'native', { chatId: '' }, 'manual', '使用本实例返回的 Chat，在当前页显示只读 WebClient 时间线。页面自动同步视图区域；收起后后台 Run 继续运行。'),
+  card('desktop.copilot.get', 'native', {}, 'read', '读取当前应用实际显示的 Copilot 状态。仅主工作区当前应用可用。'),
   card('desktop.copilot.open', 'native', {}, 'manual', '幂等打开当前应用已有 Copilot，沿用 Agent、引用和会话；页面禁用时返回 copilot_disabled。仅主工作区当前应用可用。'),
   card('desktop.copilot.close', 'native', {}, 'manual', '关闭当前应用 Copilot，不停止后台 Run。仅主工作区当前应用可用。'),
   card('desktop.app.getConfig', 'config', {}, 'read'), card('desktop.app.getUserConfig', 'config', {}, 'read'),
@@ -54,7 +59,7 @@ export const catalog = [
     'desktop.camera.getPermission', 'desktop.camera.requestAccess', 'desktop.camera.open', 'desktop.share.open',
     'automation.list', 'automation.get', 'automation.create', 'automation.update', 'automation.pause',
     'automation.resume', 'automation.remove', 'automation.runs.list', 'automation.runs.get']
-    .map(method => card(method, 'reserved', {}, 'reserved', '宿主尚未实现，不能执行业务；运行仅验证是否返回 not_implemented。'))
+    .map(method => card(method, 'reserved', {}, 'reserved', '宿主尚未实现，不能执行业务；运行仅验证 SDK 的预留状态。'))
 ];
 
 export function findMethod(root, path) {
@@ -67,7 +72,10 @@ export function findMethod(root, path) {
 export function isReservedStub(root, path) {
   let fn = root;
   for (const key of path.split('.')) fn = fn?.[key];
-  return typeof fn === 'function' && Function.prototype.toString.call(fn).includes('"not_implemented"');
+  return typeof fn === 'function' && /"(?:not_supported|not_implemented)"/.test(Function.prototype.toString.call(fn));
+}
+export function isReservedError(code) {
+  return code === 'not_supported' || code === 'not_implemented';
 }
 export function listMethods(root) {
   const methods = [];
@@ -87,6 +95,8 @@ export function listMethods(root) {
 
 const parameterNotes = {
   message: '发送给智能体的非空文本，最多 12000 个字符。', agentKey: '可选，来自 agent.list；省略时使用宿主默认智能体。',
+  viewId: '本次挂载身份，同一视图更新时保持不变。', revision: '同一 viewId 内递增的正整数。',
+  bounds: '元素与视口的 CSS 像素尺寸，包含 x、y、width、height、viewportWidth、viewportHeight；null 释放视图。',
   chatId: '本应用当前实例通过上传、聊天或 execute 实际取得的 Chat 标识。', runId: '本应用后台聊天返回的 Run 标识；控制沿用创建时的根智能体。',
   uploadIds: '可选，同一 Chat 上传返回的文件 ID 数组，最多 16 项，句柄有效 30 分钟。', skillIds: '可选，包内 Copilot 声明的附加技能 ID 子集；空数组表示不附加。', background: '可选布尔值；true 返回接受回执，再通过 subscribe 观察后台 Run。',
   input: '可选，标准 JSON 业务输入，不接受 Blob 或 $file。', outputSchema: '必填，以 type:object 为根的 JSON Schema；约束 result_submit 结果。',
@@ -112,13 +122,14 @@ const extras = {
   'agent.observe': ['signal'], 'agent.steer': ['requestId','steerId'], 'agent.send': ['requestId'],
   'agent.submit': ['submitId','params'], 'skill.list': ['agentKey'], 'skill.describe': ['agentKey'],
   'connector.invoke': ['component','toolName','arguments','idempotencyKey','credentialRevision'],
-  'mcp.invoke': ['signal'],
+  'mcp.invoke': ['signal'], 'tool.invoke': ['signal'],
+  'desktop.chat.embed': ['viewId', 'revision', 'bounds'],
   'desktop.microphone.open': ['constraints']
 };
 export function menuBridgeInfo(id) {
   let methods = catalog.filter(def => def.group === id);
   if (id === 'overview') methods = catalog.filter(def => ['desktop.capabilities.list','desktop.capabilities.has','desktop.app.getConfig','desktop.app.getUserConfig'].includes(def.path));
   if (id === 'workflow') methods = catalog.filter(def => ['agent.list','agent.query','agent.observe','agent.upload','agent.resource.read','artifact.list','artifact.get','artifact.read','artifact.open','artifact.saveAs'].includes(def.path));
-  if (id === 'backend') methods = catalog.filter(def => ['agent','connector','skill','artifact','kanban'].includes(def.group) && !['desktop.authenticateConnector','artifact.open','artifact.saveAs'].includes(def.path));
+  if (id === 'backend') methods = catalog.filter(def => ['agent','connector','tool','skill','artifact','kanban'].includes(def.group) && !['desktop.authenticateConnector','artifact.open','artifact.saveAs'].includes(def.path));
   return methods.map(def => ({ ...def, parameters: def.mode === 'reserved' ? [] : [...new Set([...(def.args && typeof def.args === 'object' && !Array.isArray(def.args) ? Object.keys(def.args) : typeof def.args === 'string' ? ['capability'] : []), ...(extras[def.referencePath || def.path] || [])])].map(name => ({name, description: parameterNotes[name] || (name === 'constraints' ? '可选音频采集约束对象，不请求视频。' : '按 SDK 参数对象传递；样例值见下方。')})) }));
 }

@@ -21,10 +21,63 @@ const content = id => js(`document.getElementById(${JSON.stringify(id)}).textCon
 const disabled = id => js(`document.getElementById(${JSON.stringify(id)}).disabled`);
 const cardStatus = method => js(`document.querySelector('[data-method="${method}"] .method-status').dataset.status`);
 const cardClick = method => js(`document.querySelector('[data-method="${method}"] .method-footer button').click()`);
+const cardOutput = method => js(`document.querySelector('[data-method="${method}"] .output').textContent`);
+const toolField = (name, value) => js(`{const field=document.getElementById(${JSON.stringify('tool-' + name)});field.value=${JSON.stringify(value)};field.dispatchEvent(new Event('input',{bubbles:true}));field.dispatchEvent(new Event('change',{bubbles:true}));}`);
 function check(name) { checks.push(name); console.log('PASS ' + name); }
 let mcpError = false, holdMcp = false, cancelledMcp = 0;
+let holdTool = false, toolError = false, cancelledTools = 0, copilotOpen = false;
+const toolCatalog = [
+  { toolName: 'image_generate', label: 'Generate image', description: 'Create a PNG fixture.', options: { sizes: ['1024x1024'] } },
+  { toolName: 'vision_recognize', label: 'Recognize image', description: 'Read the PNG fixture.', options: { modes: ['describe', 'ocr'] } },
+  { toolName: 'speech_generate', label: 'Generate speech', description: 'Create a WAV fixture.', options: { voices: ['sample'], formats: ['wav'] } }
+];
+const fixturePng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN1sAAAAASUVORK5CYII=', 'base64');
+const fixtureWav = Buffer.alloc(1644);
+fixtureWav.write('RIFF');
+fixtureWav.writeUInt32LE(fixtureWav.length - 8, 4);
+fixtureWav.write('WAVEfmt ', 8);
+fixtureWav.writeUInt32LE(16, 16);
+fixtureWav.writeUInt16LE(1, 20);
+fixtureWav.writeUInt16LE(1, 22);
+fixtureWav.writeUInt32LE(8000, 24);
+fixtureWav.writeUInt32LE(16000, 28);
+fixtureWav.writeUInt16LE(2, 32);
+fixtureWav.writeUInt16LE(16, 34);
+fixtureWav.write('data', 36);
+fixtureWav.writeUInt32LE(fixtureWav.length - 44, 40);
 let empty = false, holdEvents = false, holdExecute = false, cancelledExecutions = 0, sequence = 0, theme = 'light', selectedAgent = '', connectorExit = 0;
 function send(res, result, error) { res.writeHead(error ? 400 : 200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(error ? { ok: false, error } : { ok: true, result })); }
+async function invokeFixtureTool(req, res, body, transport) {
+  const contentType = req.headers['content-type'];
+  const multipart = contentType.startsWith('multipart/form-data;');
+  const payload = new Response(body, { headers: { 'Content-Type': contentType } });
+  const fields = multipart ? await payload.formData() : null;
+  const { toolName, arguments: args } = fields ? JSON.parse(fields.get('request')) : await payload.json();
+  calls.push({ action: 'tool.invoke', transport, args: { toolName, arguments: args } });
+  if (holdTool) { res.once('close', () => { cancelledTools++; }); return; }
+  if (toolError) return send(res, null, { code: 'provider_failed', message: 'fixture error', details: { callId: 'failed-fixture' } });
+  if (toolName === 'vision_recognize') {
+    const image = fields?.get('image');
+    assert.equal(image?.type, 'image/png');
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), fixturePng);
+    assert.equal(args.mode, 'ocr');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ callId: 'vision-fixture', text: 'Bridge Lab OCR fixture', truncated: false }));
+  }
+  assert.equal(multipart, false);
+  if (toolName === 'image_generate') {
+    assert.equal(args.prompt, 'A fixture image');
+    assert.equal(args.size, '1024x1024');
+    res.writeHead(200, { 'Content-Type': 'image/png', 'X-Tool-Call-Id': 'image-fixture' });
+    return res.end(fixturePng);
+  }
+  assert.equal(toolName, 'speech_generate');
+  assert.equal(args.text, 'A fixture recording');
+  assert.equal(args.voice, 'sample');
+  assert.equal(args.format, 'wav');
+  res.writeHead(200, { 'Content-Type': 'audio/wav', 'X-Tool-Call-Id': 'audio-fixture' });
+  res.end(fixtureWav);
+}
 function files(chat) {
   if (!chat.published) return [];
   return ['first', 'second'].map((label, index) => {
@@ -44,6 +97,7 @@ app.whenReady().then(async () => {
   const { requestWebappPermission } = require(path.join(desktop, 'dist-electron/main/modules/desktop-actions/webapp-permissions.js'));
   const { executeNativeWebappAction } = require(path.join(desktop, 'dist-electron/main/modules/desktop-actions/webapp-native-actions.js'));
   const { resolveWebappAction } = require(path.join(desktop, 'dist-electron/shared/webapp-bridge.js'));
+  const { parseWebappChatEmbed } = require(path.join(desktop, 'dist-electron/shared/webapp-chat-embed.js'));
   const access = catalog.find(item => item.path === 'desktop.requestAccess').args;
   assert.equal((await requestWebappPermission({}, { check: async () => {} }, { kind: 'webappPage' }, access.capability)).status, 'granted');
   const nativeOptions = { app: { getPath: () => output }, webs: { webappWindowManager: { getWindow: () => null, focus() {} } }, getMainWindow: () => null,
@@ -60,13 +114,31 @@ app.whenReady().then(async () => {
   bridge = http.createServer(async (req, res) => {
     try {
       const chunks = []; for await (const chunk of req) chunks.push(chunk);
-      const input = JSON.parse(Buffer.concat(chunks)); calls.push({ ...input, transport: req.headers.authorization.includes('backend') ? 'backend' : 'page' });
-      const { action, args } = input;
       assert.ok(['Bearer synthetic-page-grant', 'Bearer synthetic-backend-grant'].includes(req.headers.authorization));
+      const transport = req.headers.authorization.includes('backend') ? 'backend' : 'page';
+      const body = Buffer.concat(chunks);
+      if (req.url.endsWith('/tools/invoke')) {
+        assert.equal(req.url, transport === 'page' ? '/webapps/pages/tools/invoke' : '/webapps/tools/invoke');
+        return await invokeFixtureTool(req, res, body, transport);
+      }
+      const input = JSON.parse(body); calls.push({ ...input, transport });
+      const { action, args } = input;
       let result;
       if (action === 'desktop.capabilities.list') result = { bridgeVersion: 2, capabilities: [{ id: 'agent.execute', status: 'available', declared: true, permission: 'not_required' }] };
       else if (action === 'desktop.chat.open') { assert.equal(req.headers.authorization, 'Bearer synthetic-page-grant'); assert.ok(typeof args.chatId === 'string' && args.chatId); result = { chatId: args.chatId, status: 'opened' }; }
-      else if (action === 'desktop.copilot.open' || action === 'desktop.copilot.close') { assert.equal(req.headers.authorization, 'Bearer synthetic-page-grant'); result = { open: action.endsWith('.open') }; }
+      else if (action === 'desktop.chat.embed') {
+        assert.equal(transport, 'page');
+        assert.ok(parseWebappChatEmbed(args));
+        assert.ok(chats.has(args.chatId));
+        result = { chatId: args.chatId, status: args.bounds ? 'embedded' : 'hidden' };
+      }
+      else if (['desktop.copilot.get', 'desktop.copilot.open', 'desktop.copilot.close'].includes(action)) {
+        assert.equal(transport, 'page');
+        assert.deepEqual(args, {});
+        if (action !== 'desktop.copilot.get') copilotOpen = action.endsWith('.open');
+        result = { open: copilotOpen };
+      }
+      else if (action === 'tool.list') { assert.deepEqual(args, {}); result = { items: toolCatalog }; }
       else if (action === 'desktop.theme.get') result = { themeMode: theme, resolvedTheme: theme };
       else if (action === 'desktop.theme.set') { theme = args.themeMode; result = { themeMode: theme, resolvedTheme: theme }; }
       else if (action === 'desktop.locale.get' || action === 'desktop.locale.set') result = { locale: args.locale || 'zh-CN', source: 'settings' };
@@ -157,7 +229,7 @@ app.whenReady().then(async () => {
   const automaticStart = calls.length; await click('run-all'); await until(() => disabled('run-all').then(value => !value), 'one-click suite');
   assert.match(await content('suite-status'), /本轮完成/); assert.match(await content('suite-status'), /失败 0/);
   assert.ok(calls.slice(automaticStart).some(row => row.transport === 'backend' && row.action === 'connector.describe'));
-  assert.ok(calls.slice(automaticStart).every(row => !['agent.query', 'agent.execute', 'connector.invoke', 'mcp.invoke', 'desktop.chat.open', 'desktop.copilot.open', 'desktop.copilot.close', 'desktop.theme.set'].includes(row.action)));
+  assert.ok(calls.slice(automaticStart).every(row => !['agent.query', 'agent.execute', 'connector.invoke', 'mcp.invoke', 'tool.invoke', 'desktop.chat.open', 'desktop.chat.embed', 'desktop.copilot.open', 'desktop.copilot.close', 'desktop.theme.set'].includes(row.action)));
   assert.match(await content('suite-status'), /实际执行 \d+ 项/);assert.equal(await js('document.getElementById("suite-details").open'),true);assert.ok(await js('document.querySelectorAll("#suite-results details").length>0'));await js('document.getElementById("suite-show-all").click()');
   assert.match(await content('suite-results'), /需手动/); assert.match(await content('suite-results'), /预留/);
   await pause(100); fs.writeFileSync(path.join(output, 'one-click.png'), (await win.webContents.capturePage()).toPNG());
@@ -165,7 +237,7 @@ app.whenReady().then(async () => {
   const before = calls.length; await click('run-page'); await until(() => disabled('run-page').then(value => !value), 'read-only self check');
   assert.equal(await cardStatus('connector.describe'), 'passed'); assert.equal(await cardStatus('kanban.issues.get'), 'passed');
   assert.equal(await cardStatus('skill.list'), 'passed'); assert.equal(await cardStatus('skill.describe'), 'passed'); assert.equal(await cardStatus('desktop.window.close'), 'reserved');
-  assert.ok(calls.slice(before).every(row => !['agent.query', 'agent.execute', 'connector.invoke', 'mcp.invoke', 'desktop.theme.set'].includes(row.action)));
+  assert.ok(calls.slice(before).every(row => !['agent.query', 'agent.execute', 'connector.invoke', 'mcp.invoke', 'tool.invoke', 'desktop.chat.embed', 'desktop.theme.set'].includes(row.action)));
   assert.equal(await js('document.querySelectorAll(".method-status[data-status=failed]").length'), 0);
   check('read-only self check uses real inventory IDs, skips absent fixtures and performs no model calls or writes');
   await js('const editor=document.querySelector(\'[data-method="kanban.issues.get"] textarea\');editor.value=JSON.stringify({issueId:"stale-manual-id"});editor.dispatchEvent(new Event("input"))');
@@ -210,6 +282,23 @@ app.whenReady().then(async () => {
   await until(()=>cardStatus('mcp.invoke').then(value=>value==='cancelled'),'MCP card cancellation');
   await until(()=>cancelledMcp>0,'MCP upstream cancellation');holdMcp=false;
   check('remote MCP card accepts URL without connector prerequisites, preserves business errors and cancels upstream');
+  const directStart = calls.length;
+  await cardClick('tool.list');
+  await until(() => cardOutput('tool.list').then(value => value.includes('image_generate')), 'page tool catalog');
+  await toolField('choice', 'image_generate');
+  await toolField('prompt', 'A fixture image');
+  await toolField('size', '1024x1024');
+  await cardClick('tool.invoke');
+  await until(() => cardOutput('tool.invoke').then(value => value.includes('image-fixture')), 'page image result');
+  assert.ok(await js('document.querySelector("#tool-preview img")?.src.startsWith("blob:")'));
+  await toolField('choice', 'vision_recognize');
+  await toolField('mode', 'ocr');
+  await js(`{const file=document.getElementById('tool-image');const transfer=new DataTransfer();transfer.items.add(new File([Uint8Array.from(atob(${JSON.stringify(fixturePng.toString('base64'))}),value=>value.charCodeAt(0))],'fixture.png',{type:'image/png'}));file.files=transfer.files;file.dispatchEvent(new Event('input',{bubbles:true}));}`);
+  await cardClick('tool.invoke');
+  await until(() => cardOutput('tool.invoke').then(value => value.includes('Bridge Lab OCR fixture')), 'page upload and OCR result');
+  assert.deepEqual(calls.slice(directStart).filter(row => row.action === 'tool.invoke').map(row => [row.transport, row.args.toolName]), [['page', 'image_generate'], ['page', 'vision_recognize']]);
+  assert.ok(calls.slice(directStart).every(row => !row.action.startsWith('agent.')));
+  check('page tool cards use the actual SDK, preserve the PNG response and upload real PNG bytes for OCR without calling an Agent');
 
   for (const method of nativePaths.filter(method => method !== 'desktop.microphone.getPermission')) { await cardClick(method); await until(() => cardStatus(method).then(value => value === (['desktop.browser.openExternal', 'desktop.clipboard.writeText', 'desktop.notification.show'].includes(method) ? 'observe' : 'passed')), method); }
   check('page SDK native calls reach actual handlers without opening real OS dialogs');
@@ -218,8 +307,27 @@ app.whenReady().then(async () => {
   const plainChat = [...chats.values()].at(-1).chatId;
   await click('chat-history'); await until(() => cardStatus('desktop.chat.open').then(value => value === 'observe'), 'chat history receipt');
   assert.equal(calls.filter(row => row.action === 'desktop.chat.open').at(-1).args.chatId, plainChat);
-  for (const action of ['desktop.copilot.open', 'desktop.copilot.open', 'desktop.copilot.close', 'desktop.copilot.close']) { const before = calls.filter(row => row.action === action).length; await cardClick(action); await until(async () => calls.filter(row => row.action === action).length > before && await cardStatus(action) === 'observe', action); }
-  check('history shortcut and repeated Copilot buttons use the page SDK and leave their UI effect pending human observation');
+  for (const action of ['desktop.copilot.open', 'desktop.copilot.open', 'desktop.copilot.close', 'desktop.copilot.close']) {
+    const before = calls.filter(row => row.action === action).length;
+    await cardClick(action);
+    await until(async () => calls.filter(row => row.action === action).length > before && await cardStatus(action) === 'observe', action);
+    const reads = calls.filter(row => row.action === 'desktop.copilot.get').length;
+    await cardClick('desktop.copilot.get');
+    await until(async () => calls.filter(row => row.action === 'desktop.copilot.get').length > reads && (await cardOutput('desktop.copilot.get')).includes('"open": ' + copilotOpen), 'Copilot visibility readback');
+  }
+  const mounts = calls.filter(row => row.action === 'desktop.chat.embed').length;
+  await js(`{const editor=document.querySelector('[data-method="desktop.chat.embed"] textarea');editor.value=JSON.stringify({chatId:${JSON.stringify(plainChat)}});editor.dispatchEvent(new Event('input',{bubbles:true}));}`);
+  await cardClick('desktop.chat.embed');
+  await until(() => calls.filter(row => row.action === 'desktop.chat.embed').length > mounts, 'embedded timeline mount');
+  const createdView = calls.filter(row => row.action === 'desktop.chat.embed').at(-1).args;
+  assert.equal(createdView.chatId, plainChat);
+  assert.ok(createdView.bounds.width > 0 && createdView.bounds.height > 0);
+  await click('inline-chat-hide');
+  await until(() => calls.filter(row => row.action === 'desktop.chat.embed').at(-1)?.args.bounds === null, 'embedded timeline release');
+  const releasedView = calls.filter(row => row.action === 'desktop.chat.embed').at(-1).args;
+  assert.equal(releasedView.viewId, createdView.viewId);
+  assert.ok(releasedView.revision > createdView.revision);
+  check('history shortcut, Copilot readback and embedded timeline mount and release use the page SDK');
 
   await click('refresh-artifacts'); await until(() => content('artifact-readiness').then(value => value.includes('尚无已发布文件')), 'empty artifacts');
   assert.equal(await disabled('artifact-inspect'), true); assert.equal(chats.get(plainChat).published, false);
@@ -271,6 +379,30 @@ app.whenReady().then(async () => {
   await cardClick('mcp.invoke');await until(()=>cardStatus('mcp.invoke').then(value=>value==='passed'),'backend remote MCP');
   assert.ok(calls.some(row=>row.action==='mcp.invoke'&&row.transport==='backend'));
   check('remote MCP uses the same URL contract through the managed backend');
+  const listCount = calls.filter(row => row.transport === 'backend' && row.action === 'tool.list').length;
+  await cardClick('tool.list');
+  await until(() => calls.filter(row => row.transport === 'backend' && row.action === 'tool.list').length > listCount, 'managed backend tool catalog');
+  await toolField('choice', 'speech_generate');
+  await toolField('text', 'A fixture recording');
+  await toolField('voice', 'sample');
+  await toolField('format', 'wav');
+  await cardClick('tool.invoke');
+  await until(() => cardOutput('tool.invoke').then(value => value.includes('audio-fixture')), 'managed backend audio result');
+  assert.ok(await js('document.querySelector("#tool-preview audio")?.src.startsWith("blob:")'));
+  assert.ok(calls.some(row => row.transport === 'backend' && row.action === 'tool.invoke' && row.args.toolName === 'speech_generate'));
+  toolError = true;
+  await cardClick('tool.invoke');
+  await until(() => cardOutput('tool.invoke').then(value => value.includes('provider_failed') && value.includes('failed-fixture')), 'tool error retains safe call identity');
+  toolError = false;
+  holdTool = true;
+  const invokeCount = calls.filter(row => row.action === 'tool.invoke').length;
+  await cardClick('tool.invoke');
+  await until(() => calls.filter(row => row.action === 'tool.invoke').length > invokeCount, 'pending backend tool');
+  await js(`document.querySelector('[data-method="tool.invoke"] .method-footer .danger').click()`);
+  await until(() => cardStatus('tool.invoke').then(value => value === 'cancelled'), 'backend tool card cancellation');
+  await until(() => cancelledTools > 0, 'backend tool cancellation reached upstream');
+  holdTool = false;
+  check('managed tool cards show real audio, preserve provider error identity and abort the in-flight SDK request');
 
   await click('artifact-inspect'); await until(() => calls.some(row => row.transport === 'backend' && row.action === 'artifact.read' && row.args.chatId === preparedChat), 'backend reading page chat');
   await click('chat-background'); await until(() => cardStatus('agent.observe').then(value => value === 'passed'), 'backend background');
@@ -311,7 +443,7 @@ app.whenReady().then(async () => {
   check('default report includes the complete test plan and diagnostics while excluding business bodies and backend credentials');
   assert.deepEqual(await js('[...document.querySelectorAll("#navigation a")].slice(0,4).map(e=>e.textContent)'), ['00总览','01准备','02智能体','03连接器']);
   assert.equal(await js('document.querySelectorAll(".nav-help").length===document.querySelectorAll("#navigation a").length'),true);
-  for(const group of ['overview','workflow','agent','connector','skill','artifact','kanban','config','appearance','native','auth','reserved','backend']) {
+  for(const group of ['overview','workflow','agent','connector','tool','skill','artifact','kanban','config','appearance','native','auth','reserved','backend']) {
     await js(`document.querySelector('.nav-help[data-menu="${group}"]').click()`);
     assert.equal(await js('document.getElementById("menu-help-dialog").open'),true);
     assert.ok((await content('menu-help-body')).includes('.'));

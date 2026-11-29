@@ -16,14 +16,16 @@ test('delivered ZIP has a single canonical root, runtime files, no dependencies 
   const id = [...roots][0]; assert.match(id, /^webapp-[a-f0-9]{16}$/);
   const manifest = JSON.parse(await zip.file(id + '/webapp.json').async('string'));
   assert.equal(manifest.id, id); assert.equal(manifest.target, 'any'); assert.equal(manifest.backend.command.type, 'electron-node');
-  for (const file of ['frontend/index.html', 'frontend/app.mjs', 'frontend/styles.css', 'frontend/catalog.mjs', 'frontend/bridge-reference.mjs', 'frontend/workflow.mjs', 'frontend/report.mjs', 'frontend/suite.mjs', 'docs/api-reference.md', 'docs/testing-guide.md', 'docs/integration-guide.md', 'frontend/build-info.json', 'backend/server.mjs', 'backend/websocket.mjs', 'backend/bridge.mjs']) assert.ok(zip.file(id + '/' + file), file);
-  for (const file of ['frontend/app.mjs', 'frontend/catalog.mjs', 'frontend/bridge-reference.mjs', 'frontend/workflow.mjs', 'frontend/suite.mjs', 'frontend/report.mjs', 'backend/server.mjs', 'backend/websocket.mjs']) assert.equal(await zip.file(id + '/' + file).async('string'), await readFile(path.join(root, file), 'utf8'), 'Stale packaged file: ' + file);
+  for (const file of ['frontend/index.html', 'frontend/app.mjs', 'frontend/styles.css', 'frontend/catalog.mjs', 'frontend/bridge-reference.mjs', 'frontend/chat-embed.mjs', 'frontend/direct-tools.mjs', 'frontend/workflow.mjs', 'frontend/report.mjs', 'frontend/suite.mjs', 'docs/api-reference.md', 'docs/testing-guide.md', 'docs/integration-guide.md', 'frontend/build-info.json', 'backend/server.mjs', 'backend/websocket.mjs', 'backend/bridge.mjs']) assert.ok(zip.file(id + '/' + file), file);
+  for (const file of ['frontend/app.mjs', 'frontend/catalog.mjs', 'frontend/bridge-reference.mjs', 'frontend/chat-embed.mjs', 'frontend/direct-tools.mjs', 'frontend/workflow.mjs', 'frontend/suite.mjs', 'frontend/report.mjs', 'backend/server.mjs', 'backend/websocket.mjs']) assert.equal(await zip.file(id + '/' + file).async('string'), await readFile(path.join(root, file), 'utf8'), 'Stale packaged file: ' + file);
   assert.ok(names.every(name => !/(?:^|\/)(?:node_modules|\.git|\.env[^/]*|logs?|test|scripts)(?:\/|$)/.test(name)));
   const sdk = await zip.file(id + '/backend/bridge.mjs').async('nodebuffer');
   const info = JSON.parse(await zip.file(id + '/frontend/build-info.json').async('string'));
   assert.equal(createHash('sha256').update(sdk).digest('hex'), info.sdkSha256);
   assert.deepEqual(info.copilot, manifest.copilot);
   const source = JSON.parse(await readFile(path.join(root, 'webapp.json'), 'utf8'));
+  assert.deepEqual(manifest.platformTools, ['image_generate', 'vision_recognize', 'speech_generate']);
+  assert.equal(manifest.version, source.version);
   assert.equal(source.copilot, undefined, 'Default package must not depend on a fixture agent or skill.');
 });
 

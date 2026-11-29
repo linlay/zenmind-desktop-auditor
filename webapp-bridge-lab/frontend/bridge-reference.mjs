@@ -1,5 +1,18 @@
 // Bridge Lab reference: SDK result contracts, not sample business responses.
 const contracts = {
+  "tool.list": {
+    "signature": "Promise<{ items: Array<{ toolName: string; label: string; description: string; options?: Record<string, string[]> }> }>",
+    "output": "返回当前部署支持且在 webapp.json 的 platformTools 中声明的工具；空列表是正常返回。options 可含 sizes、modes、voices 或 formats。",
+    "scope": "本机页面与受管 Node 后端。",
+    "description": "读取可用的直接工具及其选项。"
+  },
+  "tool.invoke": {
+    "signature": "Promise<{ callId: string; image: Blob } | { callId: string; text: string; truncated?: boolean } | { callId: string; audio: Blob }>",
+    "output": "图片生成返回 image Blob，图片识别返回 text 和可选的 truncated，语音合成返回 audio Blob。失败时已受理调用的 callId 位于 error.details。",
+    "scope": "本机页面与受管 Node 后端，无需启用 Copilot。",
+    "prerequisite": "先运行 tool.list 检查当前部署可用的工具和选项。输入图片最多 16 MiB。",
+    "description": "直接调用 Agent Platform 模型工具，返回文字或媒体。"
+  },
   "mcp.invoke": {
     "signature": "Promise<{ mcp: { content: MCPContent[]; structuredContent?: object; isError?: boolean; [key: string]: unknown } }>",
     "output": "返回原生 MCP 工具结果，保留 content、structuredContent 和 isError。isError:true 是业务失败，不是传输异常；没有 connectorId、CLI exitCode 或 Chat 身份。SSO 缺失返回 sso_identity_unavailable；超时或断连结果可能未知，不能自动重放。",
@@ -141,73 +154,73 @@ const contracts = {
     "description": "展示一条示例通知；点击通知会聚焦应用。"
   },
   "desktop.clipboard.readText": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "desktop.screen.capture": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "desktop.file.reveal": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "desktop.window.getState": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "desktop.window.minimize": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "desktop.window.maximize": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "desktop.window.restore": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "desktop.window.close": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "desktop.camera.getPermission": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "desktop.camera.requestAccess": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "desktop.camera.open": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "desktop.share.open": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
@@ -236,7 +249,7 @@ const contracts = {
   "agent.execute": {
     "output": "返回{chatId,status:'success',output}或{chatId,status:'failure',reason}；failure正常resolve。异常包括assistant_agent_unsupported、output_missing/output_invalid、approval_required、assistant_timeout、cancelled。",
     "scope": "本机页面与受管Node后端。",
-    "prerequisite": "应用正在运行，Agent Platform 与 Desktop 本地服务身份可用；官网登录状态不等于本地调用身份。 宿主选定的 Agent 可用；调用方不能传入 agentKey。 该Agent必须是有效工具含result_submit的Native Agent；默认helper未必满足。旧宿主可能根本没有此SDK方法。",
+    "prerequisite": "应用和 Agent Platform 已运行，Desktop 本地服务身份可用。目标必须是有效工具含 result_submit 的 Native Agent；Platform 使用其默认权限档位。",
     "signature": "Promise<{ chatId: string; status: 'success'; output: Record<string, JSON> } | { chatId: string; status: 'failure'; reason: string }>",
     "description": "按JSON Schema获得结构化交卷；业务failure与调用异常分别处理。"
   },
@@ -343,55 +356,55 @@ const contracts = {
     "description": "读取一个当前可见问题的受限详情。"
   },
   "automation.list": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "automation.get": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "automation.create": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "automation.update": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "automation.pause": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "automation.resume": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "automation.remove": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "automation.runs.list": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
   },
   "automation.runs.get": {
-    "output": "预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。",
+    "output": "预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。",
     "scope": "当前仅为SDK预留，不表示后端或页面业务可用。",
     "prerequisite": "仅用于验证预留接口；当前版本没有正式输入或成功返回契约。",
     "description": "SDK 已预留此方法，当前宿主尚未实现。"
@@ -424,6 +437,17 @@ const contracts = {
     "signature": "Promise<{ chatId: string; status: \"opened\" }>",
     "output": "回执只表明请求已交给宿主，仍需确认历史界面实际打开。"
   },
+  "desktop.chat.embed": {
+    "signature": "Promise<{ chatId: string; status: \"embedded\" | \"hidden\" }>",
+    "output": "返回实际 Chat 与挂载回执。时间线内容需人工核对。",
+    "prerequisite": "仅当前本机主工作区 WebApp 可用。Chat 必须由本应用实例取得。",
+    "example": { "chatId": "<本实例 Chat ID>", "viewId": "<该视图的 UUID>", "revision": 1, "bounds": { "x": 64, "y": 100, "width": 680, "height": 360, "viewportWidth": 940, "viewportHeight": 720 } }
+  },
+  "desktop.copilot.get": {
+    "signature": "Promise<{ open: boolean }>",
+    "output": "返回当前应用实际显示的 Copilot 面板状态。",
+    "prerequisite": "仅当前本机主工作区 WebApp 可用。"
+  },
   "desktop.copilot.open": {
     "signature": "Promise<{ open: true }>",
     "output": "幂等打开当前应用的 Copilot，不新建或重置会话。"
@@ -436,24 +460,31 @@ const contracts = {
 const required = {
  'agent.query':['message'], 'agent.execute':['message','outputSchema'], 'agent.upload':['file'],
  'agent.resource.read':['chatId','file'], 'agent.observe':['runId'], 'agent.steer':['runId','message'], 'agent.send':['runId','message'], 'agent.submit':['runId','awaitingId'], 'agent.interrupt':['runId'], 'agent.interrupt':['runId'],
- 'mcp.invoke':['url','toolName','arguments'],
+ 'mcp.invoke':['url','toolName','arguments'], 'tool.invoke':['toolName','arguments'],
  'connector.describe':['connectorId'], 'connector.invoke':['connectorId','adapter'], 'skill.describe':['skillId'],
  'artifact.list':['chatId'], 'artifact.get':['chatId','artifactId'], 'artifact.read':['chatId','artifactId'], 'artifact.open':['chatId','artifactId'], 'artifact.saveAs':['chatId','artifactId'],
  'kanban.issues.get':['issueId'], 'desktop.capabilities.has':['capability'], 'desktop.requestAccess':['capability'], 'desktop.authenticateConnector':['connectorId'],
- 'desktop.theme.set':['themeMode'], 'desktop.locale.set':['locale'], 'desktop.chat.open':['chatId'], 'desktop.browser.openExternal':['url'], 'desktop.clipboard.writeText':['text'], 'desktop.notification.show':['title'], 'auth.createSession':['exchangePath']
+ 'desktop.theme.set':['themeMode'], 'desktop.locale.set':['locale'], 'desktop.chat.open':['chatId'], 'desktop.chat.embed':['chatId','viewId','revision','bounds'], 'desktop.browser.openExternal':['url'], 'desktop.clipboard.writeText':['text'], 'desktop.notification.show':['title'], 'auth.createSession':['exchangePath']
 };
-const types = { auth:'\"sso\" | \"none\"',agentKey:'string',message:'string',chatId:'string',runId:'string',requestId:'string',steerId:'string',submitId:'string',awaitingId:'string',uploadIds:'string[]',skillIds:'string[]',background:'boolean',input:'JSON',outputSchema:'JSON Schema',file:'string',name:'string',cursor:'number | string',limit:'number',artifactId:'string',connectorId:'string',adapter:'"cli" | "mcp"',args:'string[]',component:'string',toolName:'string',arguments:'object',idempotencyKey:'string',credentialRevision:'string',skillId:'string',issueId:'string',param:'object',params:'object[]',capability:'string',themeMode:'"light" | "dark" | "system"',locale:'"zh-CN" | "en-US"',url:'string',multiple:'boolean',filters:'Array<{name:string,extensions:string[]}>',suggestedName:'string',title:'string',body:'string',text:'string',exchangePath:'string',operation:'string',prompt:'string',negativePrompt:'string',width:'number',height:'number',count:'number',strength:'number',seed:'number',preserveComposition:'boolean',edgeMode:'string',source:'Blob',mask:'Blob',signal:'AbortSignal',constraints:'MediaTrackConstraints' };
+const types = { viewId:'string', revision:'number', bounds:'{ x, y, width, height, viewportWidth, viewportHeight } | null', auth:'\"sso\" | \"none\"',agentKey:'string',message:'string',chatId:'string',runId:'string',requestId:'string',steerId:'string',submitId:'string',awaitingId:'string',uploadIds:'string[]',skillIds:'string[]',background:'boolean',input:'JSON',outputSchema:'JSON Schema',file:'string',name:'string',cursor:'number | string',limit:'number',artifactId:'string',connectorId:'string',adapter:'"cli" | "mcp"',args:'string[]',component:'string',toolName:'string',arguments:'object',idempotencyKey:'string',credentialRevision:'string',skillId:'string',issueId:'string',param:'object',params:'object[]',capability:'string',themeMode:'"light" | "dark" | "system"',locale:'"zh-CN" | "en-US"',url:'string',multiple:'boolean',filters:'Array<{name:string,extensions:string[]}>',suggestedName:'string',title:'string',body:'string',text:'string',exchangePath:'string',operation:'string',prompt:'string',negativePrompt:'string',width:'number',height:'number',count:'number',strength:'number',seed:'number',preserveComposition:'boolean',edgeMode:'string',source:'Blob',mask:'Blob',signal:'AbortSignal',constraints:'MediaTrackConstraints' };
 const defaults = { auth:'sso',agentKey:'宿主当前默认智能体',background:'false',cursor:'0（事件观察）',multiple:'false',input:'省略',signal:'省略',uploadIds:'[]',name:'File.name 或 attachment.bin',constraints:'echoCancellation:true, noiseSuppression:true' };
 export const agentAliases = Object.freeze({});
 export function referenceFor(method) {
  const path=agentAliases[method.path] || method.path, contract=contracts[path];
- if(method.mode==='reserved') return { ...method,parameters:[],signature:'Promise<never>',output:'当前未实现，无成功返回值。调用抛 DesktopBridgeError，code 为 not_implemented。',scope:'预留接口',description:method.note };
+ if(method.mode==='reserved') return { ...method,parameters:[],signature:'Promise<never>',output:'当前未实现，无成功返回值。调用抛 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）。',scope:'预留接口',description:method.note };
  if(!contract?.signature) throw Error('Missing bridge output contract: '+method.path);
  const parameters=method.parameters.filter(p=>!(path==='agent.upload'&&p.name==='text')).map(p=>({ ...p, type: path==='agent.upload'&&p.name==='file'?'Blob':types[p.name] || 'JSON', requirement:(required[path]||[]).includes(p.name)?'必填':['prompt','param','params','component','toolName','arguments','args','source','mask'].includes(p.name)?'条件必填':'可选', defaultValue:path.startsWith('artifact.')&&p.name==='cursor'?'省略（使用 nextCursor）':defaults[p.name]||'—',description:p.name==='text'&&path==='desktop.clipboard.writeText'?'要写入系统剪贴板的文本。':p.description }));
  if(path==='mcp.invoke') for(const parameter of parameters) {
   if(parameter.name==='url') parameter.description='远程 MCP HTTP 入口，无需注册或安装。SSO 仅 HTTPS；none 可 HTTP(S)。禁止凭据和 URL fragment。';
   if(parameter.name==='toolName') parameter.description='服务实际提供的 MCP 工具名；可直接填写，无需 connector.describe。';
   if(parameter.name==='auth') parameter.description='省略为 sso，由 Platform 注入当前 ID token；none 不注入。调用方不能自带 token 或 headers。';
+ }
+ if(path==='tool.invoke') for(const parameter of parameters) {
+  if(parameter.name==='toolName') {
+   parameter.type='"image_generate" | "vision_recognize" | "speech_generate"';
+   parameter.description='使用 tool.list 返回的真实工具名。';
+  }
+  if(parameter.name==='arguments') parameter.description='图片生成 { prompt, size? }；图片识别 { image: Blob, mode?, prompt? }；语音合成 { text, voice?, format? }。选项来自 tool.list。';
  }
  if(path==='agent.upload') parameters.find(p=>p.name==='file').description='用户提供的 Blob / File，最大 64 MiB。Lab 卡片的 text 只是构造文本 Blob 的测试辅助字段。';
  const extra=path.startsWith('artifact.')?['runId',...(path==='artifact.list'?['cursor','limit']:[])]:[];

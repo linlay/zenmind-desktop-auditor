@@ -89,7 +89,7 @@ test('real copied backend SDK sends credentials only to its Desktop bridge; arti
   assert.deepEqual(executed.payload.result, { chatId: 'execute-chat', status: 'success', output: { amount: 128 } });
   assert.equal(seen.length, 3); assert.ok(seen.every(row => row.path === '/webapps/actions/call' && row.auth === 'Bearer synthetic-backend-token'));
   const reserved = await call('artifact.open', { chatId: 'chat-1', artifactId: 'artifact-1' });
-  assert.equal(reserved.payload.error.code, 'not_implemented'); assert.equal(seen.length, 3);
+  assert.equal(reserved.payload.error.code, 'not_supported'); assert.equal(seen.length, 3);
 });
 
 test('cancelling a backend execution disconnects the real copied SDK HTTP request', async t => {

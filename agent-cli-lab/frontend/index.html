@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent CLI Lab</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <aside>
+    <h1><span class="brand-mark" aria-hidden="true">›_</span>Agent CLI Lab</h1>
+    <nav aria-label="工作台">
+      <a href="#chat" data-page="chat">对话</a>
+      <a href="#observe" data-page="observe">JSONL 观察</a>
+      <a href="#execute" data-page="execute">结构化执行</a>
+      <a href="#tests" data-page="tests">CLI 测试</a>
+      <a href="#provider" data-page="provider">模型配置</a>
+    </nav>
+  </aside>
+  <main>
+    <header>
+      <h2 id="heading">对话</h2>
+      <div class="header-controls">
+        <label class="header-agent" for="agent">智能体</label>
+        <select id="agent"><option value="">正在加载…</option></select>
+        <button id="refresh" type="button" title="刷新智能体">刷新</button>
+        <span id="status" role="status"></span>
+      </div>
+    </header>
+    <p id="connection-notice" role="alert" hidden></p>
+    <section data-view="chat" hidden>
+      <p id="chat-id" class="result-status">发送后显示 Chat ID，下一条消息会续用它。</p>
+      <div id="conversation" class="conversation" role="log" aria-label="对话"></div>
+      <form id="chat-form">
+        <label>消息<textarea id="chat-message" rows="3" required maxlength="8000"></textarea></label>
+        <div class="row">
+          <label>附件<input id="chat-files" type="file" multiple></label>
+        </div>
+        <div id="chat-skills"></div>
+        <details class="advanced" data-options="chat"><summary>CLI 参数</summary></details>
+        <div class="row">
+          <button id="chat-send" class="primary">发送</button>
+          <button id="new-chat" type="button">新建对话</button>
+          <button type="button" data-cancel disabled>取消调用</button>
+        </div>
+      </form>
+    </section>
+    <section data-view="observe" hidden>
+      <form id="observe-form">
+        <label>消息<textarea id="observe-message" rows="3" required maxlength="8000"></textarea></label>
+        <label>附件<input id="observe-files" type="file" multiple></label>
+        <div id="observe-skills"></div>
+        <details class="advanced" data-options="observe"><summary>CLI 参数</summary></details>
+        <div class="row">
+          <button id="observe-send" class="primary">启动并观察新 Query</button>
+          <button type="button" data-cancel disabled>取消调用</button>
+        </div>
+      </form>
+      <pre id="events" role="log" aria-label="JSONL 事件">等待启动</pre>
+    </section>
+    <section data-view="execute" hidden>
+      <form id="execute-form">
+        <p id="execute-capability" class="result-status" hidden>当前智能体不支持结构化执行。请从页头选择支持 result_submit 的智能体。</p>
+        <label>任务说明<textarea id="execute-message" rows="3" required maxlength="8000">根据任务输入返回 summary。</textarea></label>
+        <label>Input JSON<textarea id="execute-input" rows="3" spellcheck="false">{"text":"待提取的内容"}</textarea></label>
+        <label>Output JSON Schema<textarea id="execute-schema" rows="4" spellcheck="false">{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":false}</textarea></label>
+        <label>命名文件<input id="execute-files" type="file" multiple></label>
+        <div id="file-fields"></div>
+        <p>在 Input JSON 中用 <code>{"$file":"名称"}</code> 引用文件。最多 8 个附件，总计 10 MiB。</p>
+        <div id="execute-skills"></div>
+        <details class="advanced" data-options="execute"><summary>CLI 参数</summary></details>
+        <div class="row">
+          <button id="execute-send" class="primary">执行任务</button>
+          <button type="button" data-cancel disabled>取消调用</button>
+        </div>
+      </form>
+      <pre id="execute-output" aria-live="polite">等待执行</pre>
+    </section>
+    <section data-view="tests" hidden>
+      <div class="toolbar">
+        <button id="test-all" class="primary">批量运行检查</button>
+        <button id="test-stop" type="button" disabled>停止</button>
+      </div>
+      <div class="tests-layout">
+        <div class="command-list" tabindex="0" role="region" aria-label="CLI 命令列表">
+          <table aria-label="CLI 测试列表">
+            <thead><tr><th>命令</th><th>环境</th><th>退出码</th><th><span class="sr-only">操作</span></th></tr></thead>
+            <tbody id="test-rows"></tbody>
+          </table>
+        </div>
+        <div class="test-output">
+          <h3 id="test-title">命令输出</h3>
+          <p id="test-status" class="result-status" role="status">选择一条命令运行。</p>
+          <h4>stdout</h4><pre id="test-stdout">—</pre>
+          <h4>stderr</h4><pre id="test-stderr">—</pre>
+        </div>
+      </div>
+    </section>
+    <section data-view="provider" hidden>
+      <p id="provider-status" class="result-status" role="status"></p>
+      <form id="provider-form" class="provider-form">
+        <label>Provider 地址<input id="provider-url" type="url" required autocomplete="off"></label>
+        <div class="form-grid">
+          <label>协议<select id="provider-protocol"></select></label>
+          <label>模型 ID<input id="provider-model" required autocomplete="off"></label>
+        </div>
+        <label>请求路径（可选）<input id="provider-endpoint" autocomplete="off" placeholder="例如 /v1/chat/completions"></label>
+        <label>API Key<input id="provider-key" type="password" autocomplete="new-password"></label>
+        <p>选择支持工具调用的模型。更新 Provider 地址时请重新输入 API Key。</p>
+        <div class="row">
+          <button class="primary" id="provider-save">保存 Provider</button>
+          <button id="provider-test" type="button" disabled>测试 Provider</button>
+        </div>
+      </form>
+      <details><summary>CLI 运行目录</summary><pre id="runtime-directory"></pre></details>
+    </section>
+    <details class="diagnostics">
+      <summary>CLI 调用记录</summary>
+      <pre id="log" role="log">暂无调用</pre>
+    </details>
+  </main>
+  <script type="module" src="/app.mjs"></script>
+</body>
+</html>

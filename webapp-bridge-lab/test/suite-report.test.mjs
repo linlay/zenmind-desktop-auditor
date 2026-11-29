@@ -10,6 +10,7 @@ const values = path => path === 'agent.list' ? {items:[],defaultAgentKey:'helper
   : path.endsWith('.list') ? { items: [] }
   : path === 'desktop.theme.get' ? { themeMode: 'system', resolvedTheme: 'light' }
   : path === 'desktop.locale.get' ? { locale: 'zh-CN' }
+  : path === 'desktop.copilot.get' ? { open: false }
   : path === 'desktop.microphone.getPermission' ? { permission: 'granted' }
   : path === 'desktop.requestAccess' ? { status: 'granted' } : {};
 
@@ -20,7 +21,8 @@ test('one-click suite calls only read methods; empty directories block details a
   assert.deepEqual(first.summary, second.summary);
   assert.ok(calls.every(call => catalog.find(def => def.path === call.path).mode === 'read'));
   for (const check of first.checks.filter(check => ['connector.describe', 'skill.describe', 'kanban.issues.get'].includes(check.method))) { assert.equal(check.status, 'blocked'); assert.equal(check.executed, false); }
-  for (const method of ['desktop.chat.open', 'desktop.copilot.open', 'desktop.copilot.close', 'agent.query', 'agent.execute', 'connector.invoke', 'mcp.invoke']) assert.ok(first.checks.some(check => check.method === method && check.status === 'manual' && !check.executed));
+  for (const method of ['desktop.chat.open', 'desktop.chat.embed', 'desktop.copilot.open', 'desktop.copilot.close', 'agent.query', 'agent.execute', 'connector.invoke', 'mcp.invoke', 'tool.invoke']) assert.ok(first.checks.some(check => check.method === method && check.status === 'manual' && !check.executed));
+  assert.deepEqual(calls.filter(call => call.path === 'tool.list').map(call => call.scope), ['page', 'backend', 'page', 'backend']);
   assert.ok(first.checks.filter(check => check.kind === 'reserved').every(check => !check.executed));
 });
 

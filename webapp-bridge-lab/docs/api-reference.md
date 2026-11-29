@@ -43,7 +43,7 @@ console.log({ connectorCount: result.items.length });
 | 调用失败 | SDK 抛出错误；记录稳定 code/action 和适当诊断，不自动重放 |
 | 用户取消 | 用户取消授权、对话框或当前运行；不要计为业务功能失败 |
 | 跳过 / 环境缺失 | 缺少真实连接器、Agent、设备、当前实例 Chat 或产物等前置条件 |
-| 预留未实现 | 预期 not_implemented；不表示该业务能力已通过 |
+| 预留未实现 | 预期 not_supported（旧版为 not_implemented）；不表示该业务能力已通过 |
 | 当前宿主缺失 | 方法不存在或能力未实现；显示升级提示，不调用其他全局动作替代 |
 
 SDK 大多数异步方法返回业务 result 本身，失败抛 `DesktopBridgeError`；没有通用的 `result.ok` 成功包装。例外是 auth.createSession 成功返回 `{ok:true}`。错误可读取 code、action 和可选 details。SDK 不自动重试，未知执行结果尤其不能自动重新提交。
@@ -56,7 +56,7 @@ chat、execute、image、connector.invoke、认证会话、登录、主题/语�
 
 ### 结构化执行
 
-agent.execute 只接受 `{message,input?,outputSchema}`，第二参数为 `{signal?}`。它沿用宿主的用户 Agent 设置、固定 Copilot 或默认助手选择，不能传 agentKey、skillIds、references、background、accessLevel、chatId、requestId。目标必须是工具包含 result_submit 的 Native Agent；默认 helper 不一定满足。
+agent.execute 接受 `{message,input?,outputSchema,agentKey?,chatId?,references?}`，第二参数为 `{signal?}`。省略 agentKey 时使用宿主选择；传入的 chatId 必须属于应用当前实例。Platform 使用目标智能体的默认权限档位。目标必须是工具包含 result_submit 的 Native Agent；默认 helper 不一定满足。
 
 message 最多 12,000 个 UTF-16 code unit。outputSchema 根必须 object，序列化最多 64 KiB；完整页面请求最多 64 KiB、后端最多 256 KiB，因此 schema 还需为 message 和 input 留空间。input 和 schema 从各自根节点计数，最多64层。input 支持标准 JSON；拒绝 Blob、Date、multipart、$file、自定义 toJSON、循环、稀疏数组、非有限数和嵌套 undefined。显式 `input:undefined` 按省略处理。
 
@@ -105,6 +105,16 @@ microphone.open 传音频 constraints 本身，SDK 固定 video:false，返回 M
 
 notification 与 openExternal 每应用每分钟最多5次。剪贴板 handler 虽允许1 MiB文本，页面完整 Action JSON 仍有64 KiB上限。getConfig 返回 appConfig 本身；getUserConfig 返回实际值对象；capabilities.has 参数是能力字符串。
 
+### 平台工具直调
+
+`tool.list()` 返回当前应用获授权且部署启用的 `{items:[{toolName,label,description,options?}]}`。前端使用同源 SDK，受管后端使用 `createBackendClient(...).tool`。应用在 `platformTools` 中声明要验收的工具。只读自检调用 list，工具执行由用户手动触发。
+
+`tool.invoke({toolName,arguments},{signal?})` 返回一次调用的结果。生图接受 `{prompt,size?}` 并返回 `{callId,image:Blob}`；识图接受 `{image:Blob,mode?,prompt?}` 并返回 `{callId,text,truncated?}`；语音接受 `{text,voice?,format?}` 并返回 `{callId,audio:Blob}`。识图输入最多 16 MiB，按目录显示支持的模式及媒体类型。工具直调不使用 Copilot、Chat、Run 或产物接口。
+
+### 页内时间线和 Copilot 状态
+
+`desktop.copilot.get()` 返回 `{open:boolean}`。主工作区打开当前应用后，可在实际面板操作前后回读状态。 `desktop.chat.embed({chatId,viewId,revision,bounds})` 在页面区域挂载 WebClient 只读时间线。Chat ID 来自该应用当前实例。新视图使用新 viewId，同一视图的 revision 递增。bounds 使用 CSS 像素坐标，传 null 释放该视图。此入口与历史弹窗分别验收，两项能力都只供当前本机主工作区页面使用。
+
 <!-- METHOD_REFERENCE_START -->
 
 ## 方法总览
@@ -130,6 +140,10 @@ notification 与 openExternal 每应用每分钟最多5次。剪贴板 handler �
 | `desktop.microphone.open` | 页面 | 否 | 已实现 |
 | `desktop.clipboard.writeText` | 页面 | 否 | 已实现 |
 | `desktop.notification.show` | 页面 | 否 | 已实现 |
+| `desktop.chat.embed` | 页面 | 否 | 已实现 |
+| `desktop.copilot.get` | 页面 | 是 | 已实现 |
+| `tool.list` | 页面+后端 | 是 | 已实现 |
+| `tool.invoke` | 页面+后端 | 否 | 已实现 |
 | `desktop.clipboard.readText` | SDK预留 | 否 | 预留 |
 | `desktop.screen.capture` | SDK预留 | 否 | 预留 |
 | `desktop.file.reveal` | SDK预留 | 否 | 预留 |
@@ -716,7 +730,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`desktop.clipboard.read`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -729,7 +743,7 @@ try {
   await desktop.clipboard.readText();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -745,7 +759,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`desktop.screen.capture`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -758,7 +772,7 @@ try {
   await desktop.screen.capture();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -774,7 +788,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`desktop.file.reveal`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -787,7 +801,7 @@ try {
   await desktop.file.reveal();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -803,7 +817,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`desktop.window`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -816,7 +830,7 @@ try {
   await desktop.window.getState();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -832,7 +846,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`desktop.window`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -845,7 +859,7 @@ try {
   await desktop.window.minimize();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -861,7 +875,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`desktop.window`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -874,7 +888,7 @@ try {
   await desktop.window.maximize();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -890,7 +904,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`desktop.window`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -903,7 +917,7 @@ try {
   await desktop.window.restore();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -919,7 +933,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`desktop.window`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -932,7 +946,7 @@ try {
   await desktop.window.close();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -948,7 +962,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`desktop.camera`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -961,7 +975,7 @@ try {
   await desktop.camera.getPermission();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -977,7 +991,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`desktop.camera`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -990,7 +1004,7 @@ try {
   await desktop.camera.requestAccess();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -1006,7 +1020,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`desktop.camera`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -1019,7 +1033,7 @@ try {
   await desktop.camera.open();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -1035,7 +1049,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`desktop.share`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -1048,7 +1062,7 @@ try {
   await desktop.share.open();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -1677,7 +1691,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`automation.manage`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -1690,7 +1704,7 @@ try {
   await automation.list();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -1706,7 +1720,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`automation.manage`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -1719,7 +1733,7 @@ try {
   await automation.get();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -1735,7 +1749,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`automation.manage`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -1748,7 +1762,7 @@ try {
   await automation.create();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -1764,7 +1778,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`automation.manage`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -1777,7 +1791,7 @@ try {
   await automation.update();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -1793,7 +1807,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`automation.manage`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -1806,7 +1820,7 @@ try {
   await automation.pause();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -1822,7 +1836,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`automation.manage`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -1835,7 +1849,7 @@ try {
   await automation.resume();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -1851,7 +1865,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`automation.manage`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -1864,7 +1878,7 @@ try {
   await automation.remove();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -1880,7 +1894,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`automation.manage`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -1893,7 +1907,7 @@ try {
   await automation.runs.list();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;
@@ -1909,7 +1923,7 @@ SDK 已预留此方法，当前宿主尚未实现。
 - 能力标识：`automation.manage`
 - 前置条件：仅用于验证预留接口；当前版本没有正式输入或成功返回契约。
 - 输入说明：当前不接受可依赖的业务参数；验证预留行为时无参调用。
-- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_implemented；此结果表示预留，不表示业务功能通过。
+- 返回与验收：预期抛出 DesktopBridgeError，code 为 not_supported（旧版为 not_implemented）；此结果表示预留，不表示业务功能通过。
 - 影响：无业务或用户设置副作用；资源读取仍需满足权限与实例前提。
 - 自动只读自检：不纳入；由用户选择或单独触发。
 
@@ -1922,7 +1936,7 @@ try {
   await automation.runs.get();
   console.log('接口行为已变化，请重新核对当前宿主文档。');
 } catch (error) {
-  if (error instanceof DesktopBridgeError && error.code === 'not_implemented') {
+  if (error instanceof DesktopBridgeError && ['not_supported', 'not_implemented'].includes(error.code)) {
     console.log('当前版本预留，尚未实现。');
   } else {
     throw error;

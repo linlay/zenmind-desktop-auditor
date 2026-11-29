@@ -6,7 +6,7 @@ test('every menu function has input metadata and an explicit output contract, in
  for(const [id] of groups)for(const method of menuBridgeInfo(id)){
   const reference=referenceFor(method);assert.ok(reference.signature,method.path);assert.ok(reference.output,method.path);
   for(const parameter of reference.parameters){assert.ok(parameter.type,method.path);assert.ok(parameter.requirement,method.path);assert.ok(parameter.description,method.path)}
-  if(method.mode==='reserved'){assert.equal(reference.signature,'Promise<never>');assert.match(reference.output,/not_implemented/)}
+  if(method.mode==='reserved'){assert.equal(reference.signature,'Promise<never>');assert.match(reference.output,/not_supported/)}
  }
  const methods=menuBridgeInfo('agent');
  const upload=referenceFor(methods.find(x=>x.path==='agent.upload'));

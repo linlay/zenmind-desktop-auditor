@@ -1,0 +1,7 @@
+key: lab-assistant
+name: Lab 助手
+mode: GENERAL
+modelConfig:
+  modelKey: lab-default
+toolConfig:
+  tools: [result_submit, ask_user_question]

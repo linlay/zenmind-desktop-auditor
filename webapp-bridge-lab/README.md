@@ -70,6 +70,7 @@ npm run build -- --desktop-repo /path/to/zenmind-desktop --agent nativeAgentKey 
 | agent.execute | 带 result_submit 的 Native Agent，合法 message/input/outputSchema | 实际 Chat、status、output 或 reason；不会把结构化结果当作文件 |
 | artifact.list/get/read/open/saveAs | 当前实例已知 Chat；文件操作再选清单中的精确 Run/文件 | 空列表合法；无文件不解锁下游；同应用前后端共用身份，open/saveAs 由前端触发 |
 | connector.list/describe/invoke | 真实列表、所选条目、已读取适配器能力；必要时先登录 | 保留真实退出码与业务错误；不自动重试写请求 |
+| tool.list / invoke | Manifest 声明工具且当前 Platform 配置启用；先加载目录，再手动调用 | 前后端均可调用。直接返回图片、识图文本或音频，不创建 Chat 或 Run |
 | mcp.invoke | 直接填写远程 URL、toolName、arguments，无需安装连接器 | Platform 执行；默认 SSO 仅 HTTPS，none 不带身份；前后端均可手动调用和取消，不自动重试 |
 | skill.list/describe | 当前 Platform 与有效宿主 Agent；无需包内技能声明 | 实际目录的安全元数据，挂载状态跟随当前 Agent；列表与详情在前后端均可调用 |
 | kanban.boards.list/issues.list/get | 先列表，再选择实际问题 | 空列表和 cloudAvailable:false 均为正常值；没有任何写接口 |
@@ -78,7 +79,7 @@ npm run build -- --desktop-repo /path/to/zenmind-desktop --agent nativeAgentKey 
 | assistant.image / cancel | 固定 zenmi 服务与模型；编辑再选源图/蒙版 | 尺寸、强度、seed 等必填项已补齐；取消只关联在途请求 |
 | desktop.browser/dialog/clipboard/notification/microphone | 用户逐项操作与必要的 OS 权限 | 用户取消、OS 拒绝或不支持均如实显示，不伪造宿主成功 |
 | auth | 专用 preload；成功交换还需验签后端 | isAvailable 可检测；默认测试服务未配置交换，createSession 显示具体条件 |
-| automation、截图、剪贴板读取、窗口、相机、分享 | 当前 SDK 尚未实现 | 独立预留状态探针，只验证 not_implemented，不能视为业务可用 |
+| automation、截图、剪贴板读取、窗口、相机、分享 | 当前 SDK 尚未实现 | 独立预留状态探针，验证 not_supported（旧版为 not_implemented） |
 
 只读自检仅运行读取和确认仍为 stub 的预留探针，不发起模型、写连接器、修改设置或弹原生窗口。实际外部服务、Agent 工具、模型、账号和 OS 权限仍决定能否执行；空值、错误响应或空对象不会被加工成成功数据。
 
@@ -91,7 +92,7 @@ npm run build -- --desktop-repo /path/to/zenmind-desktop --agent nativeAgentKey 
 - execute 和 mcp.invoke 的请求中止会传到 SDK，再断开上游执行请求。其他方法的请求中止不保证服务端撤销；停止后台 run 必须显式调用 stop，不能据此重试写操作。
 - `/api/ws` 只提供文本回声、ping/pong 与关闭；要求客户端掩码、合法 UTF-8，单条消息最多 64 KiB，不支持二进制或分片消息。
 - `auth.isAvailable` 可自检，`auth.createSession` 有手动卡片。默认 `/api/auth/session` 返回 `501 auth_fixture_unconfigured`，不会根据未验签 Bearer 签发 Cookie。成功 SSO 交换需要接入验证 token 的测试后端；本项目不伪造登录成功。
-- 后端 image、artifact.open/saveAs、automation 等保留 SDK 原始 `not_implemented` 行为。后端不存在 desktop / auth SDK。
+- 后端 image、artifact.open/saveAs、automation 等保留 SDK 原始的预留错误回执。后端不存在 desktop / auth SDK。
 
 ## 本地预览
 
@@ -156,3 +157,10 @@ Platform 负责协议交互与出站 ID token 注入，页面不接触凭据，�
 “一键测试”更名为“前后端只读自检”：实际调用目录、详情等只读 SDK 与 HTTP/WebSocket 传输探针，不启动 Agent、不调用模型、不修改配置或打开原生界面。结果自动展开，明确显示实际执行数、条件不足与脱敏回执；手动/预留项默认不混入本轮执行列表，可勾选查看。
 
 界面紧凑调整：单列卡片使用标题折叠，底层方法卡片默认收起；运行或收到结果后自动展开，空结果区不占位。折叠保留已填参数与运行状态。技能目录以挂载状态显示，只有包内声明的附加技能提供复选框；没有附加声明时明确提示不可手动附加，不再显示 Ctrl/⌘ 多选。
+
+## 0.4.5 平台工具与页内聊天
+
+- 「平台工具」可从前端或受管后端读取真实工具目录。Platform 部署启用后，可手动执行生图、识图（含已配置的 OCR）与语音合成，支持取消和媒体预览。后端执行需要开启手动副作用开关。只读自检会读取工具目录。工具调用不创建 Chat 或 Run。
+- 「桌面原生能力」新增 `desktop.copilot.get`，读取当前应用实际面板状态；已有打开与关闭入口可用来核对状态变化。
+- 「桌面原生能力」新增 `desktop.chat.embed`。先在本应用取得 Chat ID，再打开页内 WebClient 时间线。收起页面区域会释放视图，后台 Run 继续运行。历史弹窗仍可通过原入口单独验收。
+- 导入该包前，使用支持工具直调与页内聊天的 Desktop 和 Platform 构建。部署未启用工具时，真实目录为空；不同部署支持的模型选项以目录返回为准。

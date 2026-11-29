@@ -1,3 +1,4 @@
+import { validToolList, validToolResult } from './direct-tools.mjs';
 export function problem(code, message) { return Object.assign(new Error(message), { code }); }
 const nonempty = value => typeof value === 'string' && value.length > 0;
 export const artifactKey = item => JSON.stringify([item.runId, item.artifactId]);
@@ -81,9 +82,9 @@ export class Workflow {
 }
 
 export const BACKEND_METHODS = new Set(['agent.list', 'agent.upload', 'agent.resource.read', 'agent.steer', 'agent.send', 'agent.interrupt', 'agent.submit', 'agent.query', 'agent.execute', 'agent.observe',
-  'connector.list', 'connector.describe', 'connector.invoke', 'mcp.invoke', 'skill.list', 'skill.describe', 'artifact.list', 'artifact.get', 'artifact.read',
+  'connector.list', 'connector.describe', 'connector.invoke', 'mcp.invoke', 'tool.list', 'tool.invoke', 'skill.list', 'skill.describe', 'artifact.list', 'artifact.get', 'artifact.read',
   'kanban.boards.list', 'kanban.issues.list', 'kanban.issues.get']);
-export const WRITES = new Set(['agent.upload', 'agent.resource.read', 'agent.steer', 'agent.send', 'agent.interrupt', 'agent.submit', 'agent.query', 'agent.execute', 'agent.observe', 'connector.invoke', 'mcp.invoke']);
+export const WRITES = new Set(['agent.upload', 'agent.resource.read', 'agent.steer', 'agent.send', 'agent.interrupt', 'agent.submit', 'agent.query', 'agent.execute', 'agent.observe', 'connector.invoke', 'mcp.invoke', 'tool.invoke']);
 
 export function validateMcpInput(input) {
   const invalid = message => { throw problem('invalid_args', message); };
@@ -111,6 +112,10 @@ export function validateResult(path, value, args) {
   } else if (path === 'agent.execute') {
     if (!nonempty(value?.chatId) || !['success', 'failure'].includes(value.status)) invalid('执行结果缺少 Chat 或状态');
     if (value.status === 'success' ? !Object.hasOwn(value, 'output') : !nonempty(value.reason)) invalid('执行结果缺少 output 或失败原因');
+  } else if (path === 'tool.list') {
+    if (!validToolList(value)) invalid('工具目录缺少标识、说明或合法的可用选项');
+  } else if (path === 'tool.invoke') {
+    if (!validToolResult(value, args.toolName)) invalid('工具结果缺少有效的 callId、文字或媒体内容');
   } else if (path === 'mcp.invoke') {
     if (!value.mcp || typeof value.mcp !== 'object' || Array.isArray(value.mcp) || !Array.isArray(value.mcp.content) || (value.mcp.isError !== undefined && typeof value.mcp.isError !== 'boolean')) invalid('缺少原生 MCP 工具结果或 content 数组');
   } else if (['connector.list', 'skill.list', 'artifact.list', 'kanban.boards.list', 'kanban.issues.list'].includes(path)) {
@@ -130,6 +135,8 @@ export function validateResult(path, value, args) {
   else if (['desktop.theme.get', 'desktop.theme.set'].includes(path) && (!['light', 'dark', 'system'].includes(value?.themeMode) || !['light', 'dark'].includes(value?.resolvedTheme))) invalid('主题状态不合法');
   else if (['desktop.locale.get', 'desktop.locale.set'].includes(path) && !['zh-CN', 'en-US'].includes(value?.locale)) invalid('语言状态不合法');
   else if (path === 'desktop.chat.open' && (value.chatId !== args.chatId || value.status !== 'opened')) invalid('历史弹窗回执与请求 Chat 不一致');
+  else if (path === 'desktop.chat.embed' && (value.chatId !== args.chatId || value.status !== (args.bounds === null ? 'hidden' : 'embedded'))) invalid('页内时间线回执与当前视图不一致');
+  else if (path === 'desktop.copilot.get' && typeof value.open !== 'boolean') invalid('宿主没有返回实际面板状态');
   else if (path === 'desktop.copilot.open' && value.open !== true) invalid('宿主没有确认打开 Copilot');
   else if (path === 'desktop.copilot.close' && value.open !== false) invalid('宿主没有确认关闭 Copilot');
   else if (path === 'desktop.requestAccess' && value.status !== 'granted') invalid('未确认安装授权状态');

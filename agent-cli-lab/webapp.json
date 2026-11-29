@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 2,
+  "id": "webapp-673df94e2b8c1a05",
+  "key": "agent-cli-lab",
+  "label": "Agent CLI Lab",
+  "version": "0.1.3",
+  "target": "any",
+  "frontend": {
+    "root": "frontend",
+    "index": "index.html",
+    "routeConfig": {
+      "backendPrefixes": [
+        "/api"
+      ]
+    }
+  },
+  "backend": {
+    "command": {
+      "type": "electron-node",
+      "entry": "backend/server.mjs"
+    },
+    "health": {
+      "type": "http",
+      "path": "/api/health",
+      "startupTimeoutMs": 10000
+    },
+    "shutdownTimeoutMs": 7000
+  },
+  "userConfig": {
+    "fields": [
+      {
+        "name": "platformBinary",
+        "type": "text",
+        "label": "独立 Platform CLI 路径",
+        "description": "可选。输入已构建的 agent-platform 或 agent-platform.exe 的本机绝对路径。留空时从 Desktop 的已安装服务中查找。保存后重启 Lab。"
+      }
+    ]
+  }
+}

@@ -7,10 +7,15 @@ import { acceptEcho } from './websocket.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const READ = new Set(['agent.list', 'connector.list', 'connector.describe', 'skill.list', 'skill.describe',
-  'kanban.boards.list', 'kanban.issues.list', 'kanban.issues.get', 'artifact.list', 'artifact.get', 'artifact.read']);
+  'kanban.boards.list', 'kanban.issues.list', 'kanban.issues.get', 'artifact.list', 'artifact.get', 'artifact.read', 'tool.list']);
 const WRITE = new Set(['agent.upload', 'agent.resource.read', 'agent.steer', 'agent.send', 'agent.interrupt', 'agent.submit', 'agent.query', 'agent.execute', 'agent.interrupt', 'connector.invoke', 'mcp.invoke']);
 const RESERVED = new Set(['assistant.image', 'artifact.open', 'artifact.saveAs', 'automation.list', 'automation.get',
   'automation.create', 'automation.update', 'automation.pause', 'automation.resume', 'automation.remove', 'automation.runs.list', 'automation.runs.get']);
+const TOOL_JSON_BYTES = 64 * 1024;
+const TOOL_IMAGE_BYTES = 16 * 1024 * 1024;
+const TOOL_AUDIO_BYTES = 24 * 1024 * 1024;
+const TOOL_FORM_BYTES = TOOL_JSON_BYTES + TOOL_IMAGE_BYTES + 4096;
+const TOOL_NAMES = new Set(['image_generate', 'vision_recognize', 'speech_generate']);
 const mime = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8' };
 export class LabError extends Error {
   constructor(code, message, status = 400) { super(message); this.code = code; this.status = status; }
@@ -47,19 +52,83 @@ export function checkLocalRequest(req, { mutation = false, websocket = false } =
     throw new LabError('origin_forbidden', 'Cross-site calls are disabled.', 403);
   }
 }
-async function body(req) {
-  if (!/^application\/json(?:\s*;|$)/i.test(String(req.headers['content-type']))) throw new LabError('content_type', 'Use application/json.', 415);
-  if (Number(req.headers['content-length']) > 262144) { req.resume(); throw new LabError('body_too_large', 'Request exceeds 256 KiB.', 413); }
+async function readBody(req, limit, oversized) {
+  if (Number(req.headers['content-length']) > limit) { req.resume(); throw oversized; }
   const chunks = []; let length = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     length += chunk.length;
-    if (length > 262144) { req.resume(); throw new LabError('body_too_large', 'Request exceeds 256 KiB.', 413); }
+    if (length > limit) { req.resume(); throw oversized; }
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks, length);
+}
+function isRecord(value) {
+  return value && typeof value === 'object' && !Array.isArray(value);
+}
+async function body(req) {
+  if (!/^application\/json(?:\s*;|$)/i.test(String(req.headers['content-type']))) throw new LabError('content_type', 'Use application/json.', 415);
+  const bytes = await readBody(req, 256 * 1024, new LabError('body_too_large', 'Request exceeds 256 KiB.', 413));
   let value;
-  try { value = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new LabError('invalid_json', 'Invalid JSON.'); }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new LabError('invalid_args', 'Use a JSON object.');
+  try { value = JSON.parse(bytes.toString('utf8')); } catch { throw new LabError('invalid_json', 'Invalid JSON.'); }
+  if (!isRecord(value)) throw new LabError('invalid_args', 'Use a JSON object.');
   return value;
+}
+async function toolInput(req) {
+  const contentType = String(req.headers['content-type']);
+  if (!/^multipart\/form-data\s*;/i.test(contentType)) throw new LabError('content_type', 'Use multipart/form-data.', 415);
+  const oversized = new LabError('payload_too_large', 'Tool arguments may use up to 64 KiB and images up to 16 MiB.', 413);
+  const bytes = await readBody(req, TOOL_FORM_BYTES, oversized);
+  let form;
+  try { form = await new Response(bytes, { headers: { 'Content-Type': contentType } }).formData(); }
+  catch { throw new LabError('invalid_arguments', 'Invalid tool request form.'); }
+
+  const fields = [...form.keys()];
+  if (new Set(fields).size !== fields.length || fields.some(key => !['input', 'image', 'allowSideEffects'].includes(key))) {
+    throw new LabError('invalid_arguments', 'Unexpected tool request fields.');
+  }
+  if (form.get('allowSideEffects') !== 'true') throw new LabError('manual_only', 'Enable side effects before this manual backend call.', 403);
+  const args = form.get('input');
+  if (typeof args !== 'string') throw new LabError('invalid_arguments', 'A tool input JSON object is required.');
+  if (Buffer.byteLength(args) > TOOL_JSON_BYTES) throw oversized;
+  let input;
+  try { input = JSON.parse(args); } catch { throw new LabError('invalid_json', 'Invalid tool input JSON.'); }
+  if (!isRecord(input) || !TOOL_NAMES.has(input.toolName) || !isRecord(input.arguments) ||
+      Object.keys(input).some(key => key !== 'toolName' && key !== 'arguments') || Object.hasOwn(input.arguments, 'image')) {
+    throw new LabError('invalid_arguments', 'Invalid tool name or arguments.');
+  }
+
+  const image = form.get('image');
+  if (input.toolName === 'vision_recognize') {
+    if (!(image instanceof Blob) || !image.size) throw new LabError('invalid_arguments', 'Vision recognition requires a non-empty image file.');
+    if (image.size > TOOL_IMAGE_BYTES) throw oversized;
+    input.arguments.image = image;
+  } else if (image !== null) {
+    throw new LabError('invalid_arguments', 'Only vision recognition accepts an image file.');
+  }
+  return input;
+}
+function validCallId(value) {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(value);
+}
+async function deliverToolResult(res, toolName, value, signal) {
+  const invalid = new LabError('invalid_response', 'Tool returned an invalid result.', 502);
+  if (!validCallId(value?.callId)) throw invalid;
+  if (toolName === 'vision_recognize') {
+    if (typeof value.text !== 'string' || (value.truncated !== undefined && typeof value.truncated !== 'boolean')) throw invalid;
+    const result = { callId: value.callId, text: value.text };
+    if (value.truncated !== undefined) result.truncated = value.truncated;
+    if (Buffer.byteLength(JSON.stringify(result)) > TOOL_JSON_BYTES) throw invalid;
+    return json(res, 200, { ok: true, result });
+  }
+  const kind = toolName === 'image_generate' ? 'image' : 'audio';
+  const media = value[kind];
+  if (!(media instanceof Blob) || !media.size || media.size > (kind === 'image' ? TOOL_IMAGE_BYTES : TOOL_AUDIO_BYTES) ||
+      !media.type.startsWith(kind + '/') || !/^[a-z]+\/[a-z0-9.+-]+$/.test(media.type)) throw invalid;
+  const bytes = Buffer.from(await media.arrayBuffer());
+  signal.throwIfAborted();
+  res.writeHead(200, { 'Content-Type': media.type, 'Content-Length': bytes.length, 'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox', 'X-Bridge-Lab-Call-Id': value.callId });
+  return res.end(bytes);
 }
 function resolveMethod(client, action) {
   const parts = action.split('.');
@@ -122,8 +191,21 @@ export function createLabServer({ env = process.env, preview = false, loadClient
           if (byteLength > 16384) throw new LabError('message_too_large', 'Echo exceeds 16 KiB.', 413);
           return json(res, 200, { ok: true, result: { message: input.message, byteLength } });
         }
-        if (!['/api/backend-call', '/api/backend-subscribe'].includes(url.pathname)) throw new LabError('not_found', 'No such endpoint.', 404);
+        if (!['/api/backend-call', '/api/backend-subscribe', '/api/backend-tool'].includes(url.pathname)) throw new LabError('not_found', 'No such endpoint.', 404);
         if (req.method !== 'POST') throw new LabError('method_not_allowed', 'Use POST.', 405);
+        if (url.pathname === '/api/backend-tool') {
+          action = 'tool.invoke';
+          const input = await toolInput(req);
+          const { signal } = controller;
+          signal.throwIfAborted();
+          // Allow Desktop's 250-second transport deadline to report its own error first.
+          timer = setTimeout(abort, 255000); timer.unref();
+          const invoke = resolveMethod(await getClient(), action);
+          signal.throwIfAborted();
+          const value = await invoke(input, { signal });
+          signal.throwIfAborted();
+          return await deliverToolResult(res, input.toolName, value, signal);
+        }
         const input = await body(req);
         action = typeof input.action === 'string' ? input.action : 'unknown';
         if (url.pathname === '/api/backend-subscribe') {
@@ -152,7 +234,7 @@ export function createLabServer({ env = process.env, preview = false, loadClient
       if (preview && req.method === 'GET') {
         const relative = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
         // Preview serves only named frontend files; it never supplies a mock Desktop SDK.
-        if (!['index.html', 'app.mjs', 'compact-ui.mjs', 'catalog.mjs', 'bridge-reference.mjs', 'demo-data.mjs', 'workflow.mjs', 'suite.mjs', 'report.mjs', 'styles.css', 'build-info.json'].includes(relative)) throw new LabError('not_found', 'No such file.', 404);
+        if (!['index.html', 'app.mjs', 'compact-ui.mjs', 'catalog.mjs', 'bridge-reference.mjs', 'demo-data.mjs', 'workflow.mjs', 'suite.mjs', 'report.mjs', 'direct-tools.mjs', 'chat-embed.mjs', 'styles.css', 'build-info.json'].includes(relative)) throw new LabError('not_found', 'No such file.', 404);
         let bytes;
         try { bytes = await readFile(path.join(frontendRoot, relative)); } catch { throw new LabError('not_found', 'File unavailable. Import the built ZIP in Desktop.', 404); }
         res.writeHead(200, { 'Content-Type': mime[path.extname(relative)], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -160,11 +242,14 @@ export function createLabServer({ env = process.env, preview = false, loadClient
       }
       throw new LabError('not_found', 'No such endpoint.', 404);
     } catch (error) {
-      const code = typeof error.code === 'string' && /^[a-z][a-z0-9_]{0,80}$/.test(error.code) ? error.code : 'backend_failed';
+      const cancelled = action === 'tool.invoke' && controller.signal.aborted;
+      const code = cancelled ? 'cancelled' : typeof error?.code === 'string' && /^[a-z][a-z0-9_]{0,80}$/.test(error.code) ? error.code : 'backend_failed';
       // Desktop failures may contain service-owned details. Do not echo them or credentials through this proxy.
-      const payload = { ok: false, error: { code, action, message: error instanceof LabError ? error.message : 'Backend SDK call failed (' + code + '). Inspect Desktop diagnostics for details.' }, ms: Math.round(performance.now() - start) };
+      const message = cancelled ? 'Request ended.' : error instanceof LabError ? error.message : 'Backend SDK call failed (' + code + '). Inspect Desktop diagnostics for details.';
+      const payload = { ok: false, error: { code, action, message }, ms: Math.round(performance.now() - start) };
+      if (action === 'tool.invoke' && validCallId(error?.details?.callId)) payload.error.details = { callId: error.details.callId };
       if (res.headersSent) { if (!res.destroyed) res.end(JSON.stringify(payload) + '\n'); }
-      else json(res, error.status || (code === 'not_implemented' ? 501 : 400), payload);
+      else json(res, cancelled ? 408 : error?.status || (code === 'not_implemented' ? 501 : 400), payload);
     } finally { clearTimeout(timer); req.off('aborted', abort); res.off('close', abort); }
   });
   const sockets = new Set();

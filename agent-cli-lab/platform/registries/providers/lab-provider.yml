@@ -1,0 +1,19 @@
+key: "lab-provider"
+icon: "default"
+baseUrl: "https://llm.gtjaqh.cloud"
+protocols:
+  OPENAI:
+    endpointPath: "/v1/chat/completions"
+    compat:
+      messages:
+        preserveReasoningContent: true
+      response:
+        usage:
+          promptTokensDetails:
+            cacheHitTokens:
+              path: "prompt_cache_hit_tokens"
+            cacheMissTokens:
+              path: "prompt_cache_miss_tokens"
+          completionTokensDetails:
+            reasoningTokens:
+              path: "completion_tokens_details.reasoning_tokens"

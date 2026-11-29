@@ -1,0 +1,486 @@
+const $ = id => document.getElementById(id);
+const pretty = value => JSON.stringify(value, null, 2);
+const pages = { chat: '对话', observe: 'JSONL 事件观察', execute: '结构化执行', tests: 'CLI 测试', provider: '模型配置' };
+const work = ['chat', 'observe', 'execute'];
+const post = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Agent-CLI-Lab': '1' }, body: JSON.stringify(body) });
+const messages = {
+  invalid_provider_url: '请输入 HTTPS Provider 地址。本机调试也支持环回 HTTP 地址。',
+  provider_key_required: '请填写 API Key。更换 Provider 地址时需要重新输入。',
+  invalid_provider: '请检查 Provider 地址、协议、模型 ID 和 API Key。',
+  invalid_cli_options: '请检查超时、请求 ID、模型和引用。',
+  cli_failed: 'CLI 返回失败，查看 stderr。',
+  cli_not_found: '未找到 Agent Platform。请安装支持独立模式的版本，或在 WebApp 设置中指定 CLI 可执行文件。',
+  cli_upgrade_required: '当前 Agent Platform 二进制尚不支持独立执行。请更新，或在 WebApp 设置中指定新版 CLI 可执行文件。',
+  cli_path_required: '发现多个 Platform 安装。请在 WebApp 设置中指定 CLI 可执行文件。',
+  invalid_cli_path: 'CLI 路径无效，请检查 WebApp 设置中的本机绝对路径。',
+  cli_unavailable: '无法读取或运行所选的 Agent Platform CLI。',
+  platform_unsupported: 'Agent CLI Lab 仅支持 macOS 和 Windows Desktop。',
+  chat_not_owned: '该 Chat 不属于当前 Lab 会话或所选智能体。',
+  cli_busy: '独立 CLI 正在占用 Lab 数据目录，请等待当前调用退出。',
+  awaiting: '运行正在等待人工处理，请查看等待信息。',
+  cancelled: '调用已取消。',
+  cli_timeout: 'CLI 调用超时。',
+  files_too_large: '附件总大小超过 10 MiB。',
+  invalid_file_field: '附件名称须唯一，以英文字母开头，并只使用字母、数字、下划线或连字符。',
+  invalid_file_name: '附件文件名不符合本机兼容规则。',
+  duplicate_file_name: '附件文件名不能重复。'
+};
+let chatId = '', pending = null, refreshing = false, savingProvider = false;
+let agentInfo = null, testCases = [], testsLoaded = false, providerConfigured = false;
+const testResults = new Map();
+const log = [];
+const skillsFor = name => $(name + '-skills');
+const describe = failure => messages[failure] || failure || '未知错误';
+
+function navigate() {
+  const page = Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : 'chat';
+  $('heading').textContent = pages[page];
+  window.scrollTo(0, 0);
+  document.querySelectorAll('[data-view]').forEach(view => { view.hidden = view.dataset.view !== page; });
+  if (page === 'tests') void loadTests();
+  if (page === 'provider') void loadProvider();
+  document.querySelectorAll('[data-page]').forEach(link => {
+    if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+}
+window.addEventListener('hashchange', navigate);
+
+function report(value) {
+  if (value.type === 'start') {
+    log.unshift([value.version, value.command, pretty(value.identity)].join('\n'));
+  } else {
+    if (value.version) $('status').textContent = 'Platform ' + value.version;
+    log.unshift([value.ok ? '已完成' : describe(value.failure), `退出码 ${value.exitCode ?? '—'} · ${value.elapsedMs ?? '—'} ms`,
+      value.exitSignal || '', pretty(value.identity ?? {}), value.stderr || ''].filter(Boolean).join('\n'));
+  }
+  log.length = Math.min(log.length, 24);
+  $('log').textContent = log.join('\n\n');
+}
+
+async function call(input, { id = crypto.randomUUID(), onEvent = () => {} } = {}) {
+  const response = await fetch('/api/cli/run', post({ ...input, id }));
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw Error(describe(body.failure ?? 'HTTP ' + response.status));
+  }
+  let pendingLine = '', final;
+  const stream = response.body.pipeThrough(new TextDecoderStream());
+  for await (const chunk of stream) {
+    const lines = (pendingLine + chunk).split('\n');
+    pendingLine = lines.pop();
+    for (const line of lines) {
+      if (!line) continue;
+      const value = JSON.parse(line);
+      if (value.type === 'event') onEvent(value.jsonl);
+      else report(value);
+      if (value.type === 'result') final = value;
+    }
+  }
+  if (!final || pendingLine) throw Error('CLI 响应在收到退出结果前中断。');
+  return final;
+}
+
+function notice(text = '') {
+  $('connection-notice').hidden = !text;
+  $('connection-notice').textContent = text;
+}
+
+function fill(select, entries) {
+  const chosen = select.value;
+  select.replaceChildren(...entries.map(agent => new Option(`${agent.name || agent.key} (${agent.key})`, agent.key)));
+  if (entries.some(agent => agent.key === chosen)) select.value = chosen;
+  else if (entries.some(agent => agent.key === 'lab-assistant')) select.value = 'lab-assistant';
+  if (!entries.length) select.add(new Option('暂无可用智能体', ''));
+}
+
+function syncButtons() {
+  const busy = refreshing || savingProvider || Boolean(pending);
+  $('refresh').disabled = busy;
+  $('agent').disabled = busy || !$('agent').value;
+  for (const page of work) {
+    $(page + '-send').disabled = busy || !agentInfo || (page === 'execute' && agentInfo.canExecute !== true);
+    document.querySelector(`[data-view="${page}"] [data-cancel]`).disabled = page !== pending?.page || pending.cancelled;
+  }
+  $('execute-capability').hidden = !agentInfo || agentInfo.canExecute === true;
+  $('new-chat').disabled = Boolean(pending);
+  $('test-all').disabled = busy || !testCases.length;
+  $('test-stop').disabled = pending?.page !== 'tests' || pending.cancelled;
+  $('provider-save').disabled = busy;
+  $('provider-test').disabled = busy || !providerConfigured;
+  for (const button of document.querySelectorAll('[data-test-run]')) button.disabled = busy;
+}
+
+function renderSkills(target, detail) {
+  target.replaceChildren();
+  if (detail?.engine !== 'native') return;
+  const list = new Map();
+  for (const id of [...(detail.skills || []), ...Object.values(detail.connectorSkills || {}).flat()]) list.set(id, id);
+  for (const { id, displayName } of detail.selectableSkills || []) list.set(id, displayName && displayName !== id ? `${displayName} (${id})` : id);
+  const picker = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = '技能';
+  const label = document.createElement('label');
+  const mode = document.createElement('select');
+  mode.add(new Option('使用智能体默认技能', 'default'));
+  mode.add(new Option('不启用技能', 'none'));
+  if (list.size) mode.add(new Option('仅启用所选技能', 'selected'));
+  label.textContent = '本次调用';
+  label.append(mode);
+  const choices = document.createElement('div');
+  choices.hidden = true;
+  for (const [id, name] of list) {
+    const label = document.createElement('label');
+    label.className = 'skill-item';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.value = id;
+    label.append(check, document.createTextNode(name));
+    choices.append(label);
+  }
+  mode.addEventListener('change', () => { choices.hidden = mode.value !== 'selected'; });
+  picker.append(summary, label, choices);
+  target.append(picker);
+}
+
+async function loadAgent() {
+  agentInfo = null;
+  for (const page of work) renderSkills(skillsFor(page), null);
+  const agentKey = $('agent').value;
+  if (!agentKey) return;
+  const response = await call({ operation: 'show', agentKey });
+  if (!response.ok || response.result?.agentKey !== agentKey) throw Error(describe(response.failure || 'invalid_catalog_result'));
+  agentInfo = response.result;
+  for (const page of work) renderSkills(skillsFor(page), agentInfo);
+}
+
+async function refresh() {
+  if (refreshing || pending || savingProvider) return;
+  refreshing = true;
+  syncButtons();
+  notice();
+  try {
+    const response = await call({ operation: 'list' });
+    if (!response.ok || !Array.isArray(response.result)) throw Error(describe(response.failure || 'invalid_catalog_result'));
+    const previous = $('agent').value;
+    const agents = response.result.filter(agent => typeof agent.key === 'string');
+    fill($('agent'), agents);
+    if (previous && previous !== $('agent').value) resetChat();
+    if (!agents.length && response.setupDirectory) {
+      notice('没有可用智能体。CLI 运行目录为 ' + response.setupDirectory);
+    }
+    await loadAgent();
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    refreshing = false;
+    syncButtons();
+  }
+}
+
+function resetChat() {
+  chatId = '';
+  $('chat-id').textContent = '发送后显示 Chat ID，下一条消息会续用它。';
+  $('conversation').replaceChildren();
+}
+
+function bubble(kind, title, content) {
+  const element = document.createElement('div');
+  element.className = 'bubble ' + kind;
+  const label = document.createElement('small');
+  label.textContent = title;
+  element.append(label, document.createTextNode(content));
+  $('conversation').append(element);
+}
+
+function selectedSkills(page) {
+  const target = skillsFor(page);
+  const mode = target.querySelector('select')?.value;
+  if (!mode || mode === 'default') return undefined;
+  if (mode === 'none') return [];
+  const selected = [...target.querySelectorAll('input:checked')].map(input => input.value);
+  if (!selected.length) throw Error('请选择至少一个技能，或选择不启用技能。');
+  return selected;
+}
+async function readFiles(page) {
+  const files = [...$(page + '-files').files];
+  if (files.length > 8 || files.reduce((sum, file) => sum + file.size, 0) > 10 * 1024 * 1024) throw Error('最多 8 个附件，总计 10 MiB。');
+  return Promise.all(files.map((file, index) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ name: file.name, base64: reader.result.split(',')[1],
+      ...(page === 'execute' && { field: $('field-' + index).value.trim() }) });
+    reader.onerror = () => reject(Error('读取附件失败'));
+    reader.readAsDataURL(file);
+  })));
+}
+
+async function run(page) {
+  if (pending || refreshing || savingProvider || !agentInfo || (page === 'execute' && agentInfo.canExecute !== true)) return;
+  const job = { page, id: crypto.randomUUID(), started: false, cancelled: false };
+  pending = job;
+  syncButtons();
+  notice();
+  try {
+    const operation = page === 'chat' ? 'query' : page;
+    const agentKey = $('agent').value;
+    const message = $(page + '-message').value;
+    const skills = selectedSkills(page);
+    const files = await readFiles(page);
+    if (job.cancelled) throw Error(describe('cancelled'));
+    const input = { operation, agentKey, message, skills, files, options: advancedOptions(page) };
+    if (page === 'chat') {
+      if (chatId) input.chatId = chatId;
+      bubble('user', '你', message);
+    }
+    if (page === 'execute') {
+      try {
+        input.input = JSON.parse($('execute-input').value);
+        input.schema = JSON.parse($('execute-schema').value);
+      } catch { throw Error('请检查 Input 和 Schema 的 JSON 语法。'); }
+      $('execute-output').textContent = '等待 CLI 退出…';
+    }
+    const events = $('events');
+    const lines = [];
+    if (page === 'observe') events.textContent = '等待事件…';
+    job.started = true;
+    const value = await call(input, { id: job.id, onEvent(line) {
+      lines.push(line);
+      if (lines.length > 400) lines.shift();
+      events.textContent = lines.join('\n');
+    } });
+    const status = value.ok ? '已完成' : describe(value.failure);
+    if (page === 'chat') {
+      if (value.ok || value.failure === 'awaiting' || value.identity.runId) chatId = value.identity.chatId || chatId;
+      if (chatId) $('chat-id').textContent = 'Chat ' + chatId + (value.identity.runId ? ' · Run ' + value.identity.runId : '');
+      bubble('assistant', status, value.result?.content || value.stderr || status);
+      if (value.ok) {
+        $('chat-message').value = '';
+        $('chat-files').value = '';
+      }
+    } else if (page === 'observe') {
+      events.textContent = [...lines, '', status, pretty(value.identity), value.stderr || ''].join('\n').trim();
+    } else {
+      $('execute-output').textContent = [status, pretty(value.identity), value.result ? pretty(value.result) : value.stderr].filter(Boolean).join('\n');
+    }
+    if (!value.ok && value.failure !== 'awaiting' && value.failure !== 'cancelled') notice(status);
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    pending = null;
+    syncButtons();
+  }
+}
+
+function installOptions() {
+  for (const page of work) {
+    const group = document.querySelector('[data-options="' + page + '"]');
+    const grid = document.createElement('div');
+    grid.className = 'form-grid';
+    const fields = [
+      ['timeout', '超时（秒）', 'number'], ['requestId', '请求 ID', 'text'],
+      ['accessLevel', '审批档位', ['default', 'ask_for_approval', 'auto_approve', 'full_access']],
+      ...(page === 'execute' ? [] : [
+        ['model', '模型 Key', 'text'], ['planning', '规划模式', ['true', 'false']], ['editing', '编辑模式', ['true', 'false']]
+      ])
+    ];
+    for (const [key, title, type] of fields) {
+      const label = document.createElement('label');
+      label.textContent = title;
+      const input = document.createElement(Array.isArray(type) ? 'select' : 'input');
+      input.dataset.option = key;
+      if (Array.isArray(type)) {
+        input.add(new Option('使用默认值', ''));
+        for (const value of type) input.add(new Option(value, value));
+      } else {
+        input.type = type;
+        if (type === 'number') { input.min = '1'; input.max = '300'; input.placeholder = '300'; }
+      }
+      label.append(input);
+      grid.append(label);
+    }
+    const refLabel = document.createElement('label');
+    refLabel.textContent = '引用 JSON（skill、kbase、当前 Agent 的 Chat）';
+    const refs = document.createElement('textarea');
+    refs.dataset.option = 'references';
+    refs.rows = 2;
+    refs.placeholder = '[{"type":"skill","id":"example"}]';
+    refLabel.append(refs);
+    group.append(grid, refLabel);
+  }
+}
+function advancedOptions(page) {
+  const options = {};
+  for (const input of document.querySelectorAll('[data-options="' + page + '"] [data-option]')) {
+    const key = input.dataset.option, value = input.value.trim();
+    if (!value) continue;
+    if (key === 'references') {
+      try { options[key] = JSON.parse(value); } catch { throw Error('引用须为有效的 JSON 数组。'); }
+    } else if (key === 'timeout') options[key] = Number(value);
+    else if (key === 'planning' || key === 'editing') options[key] = value === 'true';
+    else options[key] = value;
+  }
+  return options;
+}
+async function request(url, body = {}) {
+  const response = await fetch(url, post(body));
+  const result = await response.json();
+  if (!response.ok) throw Error(describe(result.failure));
+  return result;
+}
+function showProvider(result) {
+  providerConfigured = result.configured;
+  $('provider-url').value = result.baseUrl ?? '';
+  $('provider-model').value = result.modelId ?? '';
+  $('provider-endpoint').value = result.endpointPath ?? '';
+  $('provider-protocol').replaceChildren(...result.protocols.map(value => new Option(value, value)));
+  if (result.protocol) $('provider-protocol').value = result.protocol;
+  if (result.runtimeDir) $('runtime-directory').textContent = result.runtimeDir;
+  $('provider-key').placeholder = result.configured ? '已保存，留空保留' : '输入模型服务的 API Key';
+  $('provider-status').textContent = result.configured ? '已保存 Provider 配置。' : '配置 Provider 后，Lab 助手即可调用模型。';
+  syncButtons();
+}
+async function loadProvider() {
+  try { showProvider(await request('/api/provider/read')); }
+  catch (error) { $('provider-status').textContent = error.message; }
+}
+$('provider-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (pending || savingProvider) return;
+  savingProvider = true;
+  syncButtons();
+  try {
+    const result = await request('/api/provider/save', {
+      baseUrl: $('provider-url').value.trim(), modelId: $('provider-model').value.trim(),
+      protocol: $('provider-protocol').value, endpointPath: $('provider-endpoint').value.trim(), apiKey: $('provider-key').value
+    });
+    $('provider-key').value = '';
+    showProvider(result);
+  } catch (error) { $('provider-status').textContent = error.message; }
+  finally { savingProvider = false; syncButtons(); }
+});
+$('provider-test').addEventListener('click', async () => {
+  if (pending || savingProvider || refreshing) return;
+  pending = { page: 'provider' };
+  syncButtons();
+  $('provider-status').textContent = '正在用 Lab 助手验证模型请求…';
+  try {
+    const result = await call({ operation: 'diagnostic', caseId: 'query-text', agentKey: 'lab-assistant' });
+    $('provider-status').textContent = result.ok ? `已收到模型回复（${result.elapsedMs} ms）。` :
+      `${describe(result.failure)} 已记录 CLI 返回。`;
+  } catch (error) { $('provider-status').textContent = error.message; }
+  finally { pending = null; syncButtons(); }
+});
+async function loadTests() {
+  if (testsLoaded) return;
+  try {
+    testCases = (await request('/api/cli/cases')).cases;
+    testsLoaded = true;
+    const target = $('test-rows');
+    for (const item of testCases) {
+      const row = target.insertRow();
+      const command = document.createElement('button');
+      command.type = 'button';
+      command.className = 'text-button';
+      const name = document.createElement('code');
+      name.textContent = item.command;
+      command.append(name);
+      command.addEventListener('click', () => showTestResult(item, testResults.get(item.id)));
+      row.insertCell().append(command);
+      row.insertCell().textContent = item.scope;
+      const result = row.insertCell();
+      result.className = 'numeric';
+      result.textContent = '—';
+      result.id = 'exit-' + item.id;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = '运行';
+      button.dataset.testRun = item.id;
+      button.setAttribute('aria-label', '运行 ' + item.command);
+      button.addEventListener('click', () => { void runTests([item]); });
+      row.insertCell().append(button);
+    }
+    syncButtons();
+  } catch (error) { $('test-status').textContent = error.message; }
+}
+function showTestResult(item, result) {
+  $('test-title').textContent = item.command;
+  $('test-stdout').textContent = result?.stdout || '—';
+  $('test-stderr').textContent = result?.stderr || '—';
+  $('test-status').textContent = result ? `退出码 ${result.exitCode ?? '—'} · ${result.elapsedMs} ms · ${result.ok ? '已完成' : describe(result.failure)}` :
+    '该命令尚未运行。';
+}
+async function runTests(items) {
+  if (pending || refreshing || savingProvider || !items.length) return;
+  const job = { page: 'tests', cancelled: false, started: false };
+  pending = job;
+  syncButtons();
+  try {
+    for (const [i, item] of items.entries()) {
+      if (job.cancelled) break;
+      job.id = crypto.randomUUID();
+      job.started = true;
+      $('test-title').textContent = item.command;
+      $('test-status').textContent = `运行中（${i + 1}/${items.length}）`;
+      $('test-stdout').textContent = '—';
+      $('test-stderr').textContent = '—';
+      try {
+        const result = await call({ operation: 'diagnostic', caseId: item.id, agentKey: $('agent').value || undefined }, { id: job.id });
+        testResults.set(item.id, result);
+        $('exit-' + item.id).textContent = result.exitCode ?? '—';
+        showTestResult(item, result);
+      } catch (error) { $('test-status').textContent = error.message; }
+      finally { job.started = false; }
+    }
+  } finally { pending = null; syncButtons(); }
+}
+async function cancelPending(page) {
+  if (pending?.page !== page) return;
+  const job = pending, id = job.id;
+  job.cancelled = true;
+  syncButtons();
+  if (!job.started) return;
+  try {
+    for (let attempt = 0; attempt < 24 && pending === job && job.id === id; attempt++) {
+      const response = await fetch('/api/cli/cancel', post({ id }));
+      if (response.ok) return;
+      if (response.status !== 404) throw Error('取消请求失败。');
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    if (pending === job && job.started) throw Error('尚未收到取消回执。');
+  } catch (error) {
+    if (pending === job) { job.cancelled = false; syncButtons(); notice(error.message); }
+  }
+}
+$('test-all').addEventListener('click', () => { void runTests(testCases.filter(item => item.scope !== '模型调用')); });
+$('test-stop').addEventListener('click', () => { void cancelPending('tests'); });
+
+$('refresh').addEventListener('click', refresh);
+$('new-chat').addEventListener('click', resetChat);
+$('execute-files').addEventListener('change', () => {
+  $('file-fields').replaceChildren(...[...$('execute-files').files].map((file, index) => {
+    const label = document.createElement('label');
+    label.textContent = file.name;
+    const input = document.createElement('input');
+    input.id = 'field-' + index;
+    input.value = 'file' + (index + 1);
+    input.required = true;
+    label.append(input);
+    return label;
+  }));
+});
+$('agent').addEventListener('change', async () => {
+  resetChat();
+  refreshing = true;
+  syncButtons();
+  notice();
+  try { await loadAgent(); }
+  catch (error) { notice(error.message); }
+  finally { refreshing = false; syncButtons(); }
+});
+for (const page of work) {
+  $(page + '-form').addEventListener('submit', event => { event.preventDefault(); void run(page); });
+  document.querySelector(`[data-view="${page}"] [data-cancel]`).addEventListener('click', () => { void cancelPending(page); });
+}
+installOptions();
+navigate();
+void refresh();
