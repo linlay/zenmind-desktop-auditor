@@ -12,8 +12,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const desktop = process.env.CLI_LAB_DESKTOP;
-const binary = process.env.CLI_LAB_BINARY;
-const legacy = process.env.CLI_LAB_LEGACY_BINARY;
+const cliDir = process.env.CLI_LAB_CLI_DIR;
 const id = 'webapp-673df94e2b8c1a05';
 const agent = 'lab-assistant';
 const file = (name, text, field) => ({ name, base64: Buffer.from(text).toString('base64'), field });
@@ -27,7 +26,7 @@ async function removeFixture(root) {
 }
 
 test('imports the ZIP and runs the real CLI with only a local model fixture', {
-  skip: (!desktop || !binary) && 'Set CLI_LAB_DESKTOP and CLI_LAB_BINARY to run native integration.',
+  skip: (!desktop || !cliDir) && 'Set CLI_LAB_DESKTOP and CLI_LAB_CLI_DIR to run native integration.',
   timeout: 50_000
 }, async t => {
   const require = createRequire(path.join(desktop, 'package.json'));
@@ -68,6 +67,9 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
     if (last.includes('Submit the fixture result')) {
       if (!last.includes('请用 result_submit')) assert.match(last, /@chat\/(before|after)\.txt/u);
       call = ['result_submit', { status: 'success', output: { ok: true } }];
+    } else if (last.includes('无法开具发票归为 billing')) {
+      assert.match(texts.join('\n'), /ZM-2048/u);
+      call = ['result_submit', { status: 'success', output: { category: 'billing', priority: 'low', needsHuman: false } }];
     } else if (last.includes('Ask a question')) {
       call = ['ask_user_question', { mode: 'question', questions: [{
         question: 'Choose', type: 'select', options: [{ label: 'A', description: 'first' }]
@@ -103,9 +105,16 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
   } else {
     assert.equal((await install(archive)).ok, true);
   }
-  const setup = async executable => {
-    assert.equal(manager.saveUserConfig(app, id, { platformBinary: executable }).ok, true);
-    const started = await runtime.start(app, id);
+  const setup = async () => {
+    const inheritedPath = process.env.PATH;
+    let started;
+    try {
+      process.env.PATH = [cliDir, inheritedPath].filter(Boolean).join(path.delimiter);
+      started = await runtime.start(app, id);
+    } finally {
+      if (inheritedPath === undefined) delete process.env.PATH;
+      else process.env.PATH = inheritedPath;
+    }
     assert.equal(started.ok, true, started.message);
     const origin = new URL(started.state.webUrl).origin;
     assert.match(await (await fetch(origin)).text(), /Agent CLI Lab/u);
@@ -117,7 +126,8 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
     });
     const read = async response => {
       const lines = (await response.text()).trim().split('\n').map(line => JSON.parse(line));
-      return { ...lines.at(-1), status: response.status, events: lines.filter(line => line.type === 'event').map(line => JSON.parse(line.jsonl)) };
+      return { ...lines.at(-1), status: response.status, invocation: lines.find(line => line.type === 'start')?.invocation,
+        events: lines.filter(line => line.type === 'event').map(line => JSON.parse(line.jsonl)) };
     };
     const api = (route, args = {}) => fetch(new URL(route, origin), {
       method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', 'X-Agent-CLI-Lab': '1' },
@@ -126,14 +136,7 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
     return { origin, post, api, read, call: async input => read(await post('run', { id: randomUUID(), ...input })) };
   };
 
-  if (legacy) {
-    const old = await setup(legacy);
-    const result = await old.call({ operation: 'list' });
-    assert.equal(result.failure, 'cli_upgrade_required', JSON.stringify(result));
-    assert.equal(result.exitCode, null);
-    assert.equal((await runtime.stop(app, id)).ok, true);
-  }
-  const { origin, post, api, read, call } = await setup(binary);
+  const { origin, post, api, read, call } = await setup();
   const data = path.join(getDesktopWebappDataRoot(app, id), 'platform-cli');
   const seeded = await call({ operation: 'list' });
   assert.equal(seeded.ok, true, JSON.stringify(seeded));
@@ -159,6 +162,12 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
     files: [file('合同 初稿.txt', 'first'), file('合同 修订.txt', 'second')] });
   assert.equal(first.ok, true, JSON.stringify(first));
   assert.equal(first.result.content, 'stored');
+  assert.equal(first.invocation.stdin, 'Remember cli-lab-marker');
+  assert.equal(first.invocation.program, process.platform === 'win32' ? 'agent-platform.exe' : 'agent-platform');
+  assert.equal(first.invocation.argv[0], 'query');
+  assert.ok(first.invocation.argv.includes('none'));
+  assert.ok(first.invocation.argv.includes('<Lab 数据目录>'));
+  assert.deepEqual(JSON.parse(first.rawStdout), first.result);
   assert.match(JSON.stringify(modelRequests.at(-1)), /合同 初稿\.txt.*合同 修订\.txt/u);
   const next = await call({ ...query, message: 'Recall the marker', chatId: first.identity.chatId });
   assert.equal(next.ok, true, JSON.stringify(next));
@@ -171,17 +180,23 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
   const observed = await call({ ...query, operation: 'observe', message: 'Observe' });
   assert.equal(observed.ok, true, JSON.stringify(observed));
   assert.ok(observed.events.some(event => event.type === 'run.complete'));
+  assert.match(observed.rawStdout, /"type":"run.complete"/u);
   assert.notEqual(observed.identity.chatId, first.identity.chatId);
   const awaiting = await call({ ...query, message: 'Ask a question' });
   assert.equal(awaiting.exitCode, 4, JSON.stringify(awaiting));
   assert.equal(awaiting.failure, 'awaiting');
   assert.ok(awaiting.identity.awaitingId);
-  const executed = await call({ operation: 'execute', agentKey: agent, message: 'Submit the fixture result',
+  const executed = await call({ operation: 'execute', agentKey: agent, message: 'Submit the fixture result. fixture-only',
     input: { a: { $file: 'before' }, b: { $file: 'after' } },
     schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] },
     files: [file('before.txt', 'A', 'before'), file('after.txt', 'B', 'after')] });
   assert.equal(executed.ok, true, JSON.stringify(executed));
   assert.deepEqual(executed.result.output, { ok: true });
+  assert.ok(executed.invocation.argv.includes('--message=Submit the fixture result. <redacted>'));
+  assert.ok(executed.invocation.argv.some(arg => arg.startsWith('before=<临时目录>') && arg.endsWith('before.txt')));
+  assert.deepEqual(JSON.parse(executed.invocation.inputJson), { a: { $file: 'before' }, b: { $file: 'after' } });
+  assert.deepEqual(JSON.parse(executed.invocation.schemaJson).required, ['ok']);
+  assert.deepEqual(JSON.parse(executed.rawStdout), executed.result);
   assert.match(JSON.stringify(modelRequests.find(request => JSON.stringify(request).includes('@chat/before.txt'))), /@chat\/after\.txt/u);
 
   const entered = new Promise(resolve => { held = resolve; });

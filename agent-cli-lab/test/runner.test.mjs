@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cliEnvironment, platformLayout } from '../backend/platform.mjs';
+import { mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { cliEnvironment, cliProgram } from '../backend/platform.mjs';
 import { runCli, validate } from '../backend/runner.mjs';
 
 test('validates cross-platform file names and Execute part names', () => {
@@ -19,51 +22,44 @@ test('accepts attachments up to the byte limit', () => {
   assert.equal(validate({ ...request, files: [file] }).files[0].data.length, 10 * 1024 * 1024);
 });
 
-test('selects macOS and Windows program layouts and drops inherited service credentials', () => {
-  assert.equal(platformLayout('darwin', {}, '/Users/test').appData, '/Users/test/Library/Application Support');
-  const windows = platformLayout('win32', { APPDATA: 'C:\\Custom Root' }, 'C:\\Users\\test');
-  assert.equal(windows.appData, 'C:\\Custom Root');
-  assert.equal(windows.name, 'agent-platform.exe');
-  assert.throws(() => platformLayout('linux', {}, '/home/test'), { code: 'platform_unsupported' });
-  assert.deepEqual(cliEnvironment({ HOME: '/test', Ap_Cli_Url: 'http://127.0.0.1:1', AP_CLI_TOKEN: 'fixture',
-    DESKTOP_ACTION_BRIDGE_TOKEN: 'fixture', AP_RUNTIME_DIR: '/elsewhere' }), { HOME: '/test' });
+
+test('selects native command names and preserves the managed Windows PATH', () => {
+  assert.equal(cliProgram('darwin'), 'agent-platform');
+  assert.equal(cliProgram('win32'), 'agent-platform.exe');
+  assert.throws(() => cliProgram('linux'), { code: 'platform_unsupported' });
+  const base = { HOME: '/test', Ap_Cli_Url: 'http://127.0.0.1:1', AP_CLI_TOKEN: 'fixture',
+    DESKTOP_ACTION_BRIDGE_TOKEN: 'fixture', AP_RUNTIME_DIR: '/elsewhere' };
+  assert.deepEqual(cliEnvironment({ ...base, PATH: '/managed/bin:/usr/bin' }, 'darwin'), { HOME: '/test', PATH: '/managed/bin:/usr/bin' });
+  assert.deepEqual(cliEnvironment({ ...base, Path: 'managed;system' }, 'win32'), { HOME: '/test', PATH: 'managed;system' });
+  assert.deepEqual(cliEnvironment({ ...base, Path: 'system', PATH: 'managed' }, 'win32'), { HOME: '/test', PATH: 'managed' });
 });
 
-test('shows failure to locate a compatible CLI before attempting to spawn', async () => {
-  const input = validate({ id: 'job', operation: 'list' });
-  const result = await runCli(input, {
-    env: {}, signal: new AbortController().signal,
-    async resolveCli() { throw Object.assign(Error('old binary'), { code: 'cli_upgrade_required' }); },
-    emit() { assert.fail('CLI must not start without a compatible binary'); }
+test('reports missing PATH command and follows a replaced command without restarting Lab', {
+  skip: process.platform !== 'darwin'
+}, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'CLI PATH 中文 '));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const input = validate({ id: 'job', operation: 'diagnostic', caseId: 'version' });
+  const entries = [];
+  const controller = new AbortController();
+  const run = () => runCli(input, {
+    env: { PATH: directory }, tmpRoot: directory, runtimeDir: path.join(directory, 'data'),
+    signal: controller.signal, cancel: reason => controller.abort(reason), emit: entry => entries.push(entry)
   });
-  assert.equal(result.failure, 'cli_upgrade_required');
-  assert.equal(result.exitCode, null);
-});
+  const missing = await run();
+  assert.equal(missing.failure, 'cli_not_found');
+  assert.equal(missing.exitCode, null);
+  assert.deepEqual(entries, []);
 
-test('resolves the current Desktop brand install through the manifest', { skip: process.platform !== 'darwin' }, async t => {
-  const { mkdir, mkdtemp, realpath, rm, writeFile } = await import('node:fs/promises');
-  const { tmpdir } = await import('node:os');
-  const { default: path } = await import('node:path');
-  const { createCliResolver } = await import('../backend/platform.mjs');
-  const home = await realpath(await mkdtemp(path.join(tmpdir(), 'cli-discovery-')));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  const manifestPath = path.join(home, 'webapp.json');
-  await writeFile(manifestPath, JSON.stringify({ appConfig: { platformPrograms: { CuteJ: 'CuteJ', ZenMind: 'ZenMind' } } }));
-  const service = path.join(home, 'Library', 'Application Support', 'CuteJ', 'services', 'agent-platform');
-  for (const version of ['v0.5.9', 'v0.5.71', 'v0.5.71-rc.1']) {
-    const program = path.join(service, version);
-    await mkdir(path.join(program, 'backend'), { recursive: true });
-    await writeFile(path.join(program, 'manifest.json'), JSON.stringify({
-      id: 'agent-platform', kind: 'builtin', version, platform: { os: 'darwin', arch: process.arch },
-      backend: { entry: 'backend/agent-platform' }
-    }));
-    await writeFile(path.join(program, 'backend/agent-platform'),
-      '#!/bin/sh\ncase "$1" in\n--version) printf "%s\\n" "' + version + '";;\nquery) printf "  -runtime-dir string\\n" >&2;;\nesac\n',
-      { mode: 0o700 });
+  for (const version of ['0.5.72', '0.5.73']) {
+    const target = path.join(directory, version);
+    const next = path.join(directory, 'next');
+    await writeFile(target, '#!/bin/sh\nprintf "%s\\n" "' + version + '"\n', { mode: 0o700 });
+    await symlink(target, next);
+    await rename(next, path.join(directory, 'agent-platform'));
+    const result = await run();
+    assert.equal(result.ok, true);
+    assert.equal(result.stdout.trim(), version);
+    assert.equal(entries.at(-1).invocation.program, 'agent-platform');
   }
-  const resolve = createCliResolver({ env: { WEBAPP_MANIFEST_PATH: manifestPath },
-    home, executable: '/Applications/CuteJ.app/Contents/MacOS/CuteJ' });
-  const result = await resolve();
-  assert.equal(result.binary, path.join(service, 'v0.5.71', 'backend/agent-platform'));
-  assert.equal(result.version, 'v0.5.71');
 });

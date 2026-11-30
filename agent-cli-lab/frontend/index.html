@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <aside>
+  <aside data-scroll>
     <h1><span class="brand-mark" aria-hidden="true">›_</span>Agent CLI Lab</h1>
     <nav aria-label="工作台">
       <a href="#chat" data-page="chat">对话</a>
@@ -15,6 +15,7 @@
       <a href="#execute" data-page="execute">结构化执行</a>
       <a href="#tests" data-page="tests">CLI 测试</a>
       <a href="#provider" data-page="provider">模型配置</a>
+      <button id="open-history" type="button" aria-haspopup="dialog">CLI 调用记录</button>
     </nav>
   </aside>
   <main>
@@ -24,14 +25,16 @@
         <label class="header-agent" for="agent">智能体</label>
         <select id="agent"><option value="">正在加载…</option></select>
         <button id="refresh" type="button" title="刷新智能体">刷新</button>
-        <span id="status" role="status"></span>
+        <button id="theme-toggle" type="button"><span id="theme-icon" aria-hidden="true">☾</span> <span id="theme-label">黑夜</span></button>
       </div>
     </header>
     <p id="connection-notice" role="alert" hidden></p>
     <section data-view="chat" hidden>
       <p id="chat-id" class="result-status">发送后显示 Chat ID，下一条消息会续用它。</p>
-      <div id="conversation" class="conversation" role="log" aria-label="对话"></div>
-      <form id="chat-form">
+      <div id="chat-history" data-scroll tabindex="0" role="region" aria-label="对话记录">
+        <div id="conversation" class="conversation" role="log"></div>
+      </div>
+      <form id="chat-form" data-scroll>
         <label>消息<textarea id="chat-message" rows="3" required maxlength="8000"></textarea></label>
         <div class="row">
           <label>附件<input id="chat-files" type="file" multiple></label>
@@ -46,35 +49,52 @@
       </form>
     </section>
     <section data-view="observe" hidden>
-      <form id="observe-form">
-        <label>消息<textarea id="observe-message" rows="3" required maxlength="8000"></textarea></label>
-        <label>附件<input id="observe-files" type="file" multiple></label>
-        <div id="observe-skills"></div>
-        <details class="advanced" data-options="observe"><summary>CLI 参数</summary></details>
-        <div class="row">
-          <button id="observe-send" class="primary">启动并观察新 Query</button>
-          <button type="button" data-cancel disabled>取消调用</button>
+      <div class="toolbar">
+        <button id="observe-send" class="primary" form="observe-form">启动并观察新 Query</button>
+        <button type="button" data-cancel disabled>取消调用</button>
+      </div>
+      <div class="work-layout">
+        <form id="observe-form" class="work-form" data-scroll>
+          <label>消息<textarea id="observe-message" rows="3" required maxlength="8000"></textarea></label>
+          <label>附件<input id="observe-files" type="file" multiple></label>
+          <div id="observe-skills"></div>
+          <details class="advanced" data-options="observe"><summary>CLI 参数</summary></details>
+        </form>
+        <div id="event-panel" class="work-output" data-scroll tabindex="0" role="region" aria-labelledby="event-title">
+          <h3 id="event-title" class="panel-heading">JSONL 事件</h3>
+          <pre id="events" role="log">等待启动</pre>
         </div>
-      </form>
-      <pre id="events" role="log" aria-label="JSONL 事件">等待启动</pre>
+      </div>
     </section>
     <section data-view="execute" hidden>
-      <form id="execute-form">
-        <p id="execute-capability" class="result-status" hidden>当前智能体不支持结构化执行。请从页头选择支持 result_submit 的智能体。</p>
-        <label>任务说明<textarea id="execute-message" rows="3" required maxlength="8000">根据任务输入返回 summary。</textarea></label>
-        <label>Input JSON<textarea id="execute-input" rows="3" spellcheck="false">{"text":"待提取的内容"}</textarea></label>
-        <label>Output JSON Schema<textarea id="execute-schema" rows="4" spellcheck="false">{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":false}</textarea></label>
-        <label>命名文件<input id="execute-files" type="file" multiple></label>
-        <div id="file-fields"></div>
-        <p>在 Input JSON 中用 <code>{"$file":"名称"}</code> 引用文件。最多 8 个附件，总计 10 MiB。</p>
-        <div id="execute-skills"></div>
-        <details class="advanced" data-options="execute"><summary>CLI 参数</summary></details>
-        <div class="row">
-          <button id="execute-send" class="primary">执行任务</button>
-          <button type="button" data-cancel disabled>取消调用</button>
+      <div class="toolbar">
+        <label>执行示例<select id="execute-example"></select></label>
+        <button id="execute-send" class="primary" form="execute-form">执行任务</button>
+        <button type="button" data-cancel disabled>取消调用</button>
+      </div>
+      <p id="execute-capability" class="result-status" hidden>当前智能体不支持结构化执行。请从页头选择支持 result_submit 的智能体。</p>
+      <div class="work-layout">
+        <form id="execute-form" class="work-form" data-scroll>
+          <label><code>--message</code><textarea id="execute-message" rows="3" required maxlength="8000"></textarea></label>
+          <label><span>Input JSON <code>--input-file</code></span><textarea id="execute-input" class="json-field" rows="6" spellcheck="false" required></textarea></label>
+          <label><span>Output JSON Schema <code>--output-schema</code></span><textarea id="execute-schema" class="json-field" rows="9" spellcheck="false" required></textarea></label>
+          <details>
+            <summary>命名文件</summary>
+            <label>附件<input id="execute-files" type="file" multiple></label>
+            <div id="file-fields"></div>
+            <p>在 Input JSON 中用 <code>{"$file":"名称"}</code> 引用文件。最多 8 个附件，总计 10 MiB。</p>
+          </details>
+          <div id="execute-skills"></div>
+          <details class="advanced" data-options="execute"><summary>CLI 参数</summary></details>
+        </form>
+        <div id="execute-panel" class="work-output" data-scroll tabindex="0" role="region" aria-labelledby="execute-title">
+          <div class="panel-heading result-heading">
+            <h3 id="execute-title">执行结果</h3>
+            <button id="execute-history" type="button" aria-haspopup="dialog">执行记录</button>
+          </div>
+          <pre id="execute-output" aria-live="polite">等待执行</pre>
         </div>
-      </form>
-      <pre id="execute-output" aria-live="polite">等待执行</pre>
+      </div>
     </section>
     <section data-view="tests" hidden>
       <div class="toolbar">
@@ -82,21 +102,23 @@
         <button id="test-stop" type="button" disabled>停止</button>
       </div>
       <div class="tests-layout">
-        <div class="command-list" tabindex="0" role="region" aria-label="CLI 命令列表">
+        <div class="command-list" data-scroll tabindex="0" role="region" aria-label="CLI 命令列表">
           <table aria-label="CLI 测试列表">
             <thead><tr><th>命令</th><th>环境</th><th>退出码</th><th><span class="sr-only">操作</span></th></tr></thead>
             <tbody id="test-rows"></tbody>
           </table>
         </div>
-        <div class="test-output">
-          <h3 id="test-title">命令输出</h3>
-          <p id="test-status" class="result-status" role="status">选择一条命令运行。</p>
+        <div class="test-output work-output" data-scroll tabindex="0" role="region" aria-labelledby="test-title">
+          <div class="panel-heading">
+            <h3 id="test-title">命令输出</h3>
+            <p id="test-status" class="result-status" role="status">选择一条命令运行。</p>
+          </div>
           <h4>stdout</h4><pre id="test-stdout">—</pre>
           <h4>stderr</h4><pre id="test-stderr">—</pre>
         </div>
       </div>
     </section>
-    <section data-view="provider" hidden>
+    <section data-view="provider" data-scroll hidden>
       <p id="provider-status" class="result-status" role="status"></p>
       <form id="provider-form" class="provider-form">
         <label>Provider 地址<input id="provider-url" type="url" required autocomplete="off"></label>
@@ -114,11 +136,29 @@
       </form>
       <details><summary>CLI 运行目录</summary><pre id="runtime-directory"></pre></details>
     </section>
-    <details class="diagnostics">
-      <summary>CLI 调用记录</summary>
-      <pre id="log" role="log">暂无调用</pre>
-    </details>
   </main>
+  <dialog id="call-history" aria-labelledby="history-title">
+    <div class="history-heading">
+      <h2 id="history-title">CLI 调用记录</h2>
+      <label>来源<select id="history-source">
+        <option value="">全部</option>
+        <option value="query">对话</option>
+        <option value="execute">结构化执行</option>
+        <option value="observe">JSONL 观察</option>
+        <option value="tests">CLI 测试</option>
+        <option value="catalog">智能体目录</option>
+        <option value="provider">模型配置</option>
+      </select></label>
+      <form method="dialog"><button autofocus>关闭</button></form>
+    </div>
+    <div class="history-layout">
+      <div class="history-list" data-scroll role="region" aria-label="调用列表" tabindex="0">
+        <p id="history-empty">暂无调用记录。</p>
+        <ul id="history-entries"></ul>
+      </div>
+      <div id="history-detail" data-scroll role="region" aria-label="调用详情" tabindex="0"></div>
+    </div>
+  </dialog>
   <script type="module" src="/app.mjs"></script>
 </body>
 </html>

@@ -4,7 +4,6 @@ import { pathToFileURL } from 'node:url';
 import { mkdir, rm } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { runCli, validate } from './runner.mjs';
-import { createCliResolver } from './platform.mjs';
 import { diagnostics } from './cases.mjs';
 import { readProvider, publicProvider, saveProvider, initializePlatform } from './resources.mjs';
 
@@ -35,7 +34,7 @@ async function readBody(req, limit) {
   return JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
 }
 
-export function createLabServer({ env, tmpRoot, runtimeDir, resolveCli = createCliResolver({ env }) }) {
+export function createLabServer({ env, tmpRoot, runtimeDir }) {
   const jobs = new Map();
   const chats = new Map();
   let stopping = false, providerBusy = false;
@@ -91,7 +90,7 @@ export function createLabServer({ env, tmpRoot, runtimeDir, resolveCli = createC
           res.write(JSON.stringify(value) + '\n');
         };
         job.done = readProvider(runtimeDir).then(({ apiKey }) => runCli(input, {
-          env, tmpRoot, runtimeDir, resolveCli, providerSecret: apiKey, signal: controller.signal, cancel, emit
+          env, tmpRoot, runtimeDir, providerSecret: apiKey, signal: controller.signal, cancel, emit
         }));
         const result = await job.done;
         if (input.operation === 'query' && (result.ok || result.failure === 'awaiting') &&

@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir, cp, mkdtemp, rename, rm, readdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, cp, mkdtemp, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -17,13 +17,6 @@ const { validateWebappArchiveLayout, validateWebappPackageDirectory } = require(
   path.join(desktop, 'src/main/modules/webs/webapps/package-validation.js')
 );
 const source = JSON.parse(await readFile(path.join(project, 'webapp.json'), 'utf8'));
-const brandsDir = path.join(desktop, 'brands');
-const supportedBrands = (await readdir(brandsDir, { withFileTypes: true })).filter(entry => entry.isDirectory());
-const programs = await Promise.all(supportedBrands.map(async entry => {
-  const brand = JSON.parse(await readFile(path.join(brandsDir, entry.name, 'brand.json'), 'utf8'));
-  return [brand.productName, brand.paths.programDataDirName];
-}));
-source.appConfig = { ...source.appConfig, platformPrograms: Object.fromEntries(programs) };
 const manifest = webappManifestSchema.parse(source);
 const build = path.join(project, 'build');
 await mkdir(build, { recursive: true });

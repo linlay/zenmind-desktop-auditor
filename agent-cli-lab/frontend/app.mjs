@@ -1,3 +1,6 @@
+import { executeExamples } from './execute-examples.mjs';
+import { beginCall, openHistory, updateCall } from './call-history.mjs';
+
 const $ = id => document.getElementById(id);
 const pretty = value => JSON.stringify(value, null, 2);
 const pages = { chat: '对话', observe: 'JSONL 事件观察', execute: '结构化执行', tests: 'CLI 测试', provider: '模型配置' };
@@ -9,11 +12,8 @@ const messages = {
   invalid_provider: '请检查 Provider 地址、协议、模型 ID 和 API Key。',
   invalid_cli_options: '请检查超时、请求 ID、模型和引用。',
   cli_failed: 'CLI 返回失败，查看 stderr。',
-  cli_not_found: '未找到 Agent Platform。请安装支持独立模式的版本，或在 WebApp 设置中指定 CLI 可执行文件。',
-  cli_upgrade_required: '当前 Agent Platform 二进制尚不支持独立执行。请更新，或在 WebApp 设置中指定新版 CLI 可执行文件。',
-  cli_path_required: '发现多个 Platform 安装。请在 WebApp 设置中指定 CLI 可执行文件。',
-  invalid_cli_path: 'CLI 路径无效，请检查 WebApp 设置中的本机绝对路径。',
-  cli_unavailable: '无法读取或运行所选的 Agent Platform CLI。',
+  cli_not_found: 'Desktop 提供的后端 PATH 中没有 agent-platform。请检查 Desktop 的 Platform CLI 接入。',
+  cli_unavailable: '无法从后端 PATH 启动 Agent Platform CLI，请检查 Desktop 的 Platform 安装。',
   platform_unsupported: 'Agent CLI Lab 仅支持 macOS 和 Windows Desktop。',
   chat_not_owned: '该 Chat 不属于当前 Lab 会话或所选智能体。',
   cli_busy: '独立 CLI 正在占用 Lab 数据目录，请等待当前调用退出。',
@@ -28,14 +28,12 @@ const messages = {
 let chatId = '', pending = null, refreshing = false, savingProvider = false;
 let agentInfo = null, testCases = [], testsLoaded = false, providerConfigured = false;
 const testResults = new Map();
-const log = [];
 const skillsFor = name => $(name + '-skills');
 const describe = failure => messages[failure] || failure || '未知错误';
 
 function navigate() {
   const page = Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : 'chat';
   $('heading').textContent = pages[page];
-  window.scrollTo(0, 0);
   document.querySelectorAll('[data-view]').forEach(view => { view.hidden = view.dataset.view !== page; });
   if (page === 'tests') void loadTests();
   if (page === 'provider') void loadProvider();
@@ -46,39 +44,76 @@ function navigate() {
 }
 window.addEventListener('hashchange', navigate);
 
-function report(value) {
-  if (value.type === 'start') {
-    log.unshift([value.version, value.command, pretty(value.identity)].join('\n'));
-  } else {
-    if (value.version) $('status').textContent = 'Platform ' + value.version;
-    log.unshift([value.ok ? '已完成' : describe(value.failure), `退出码 ${value.exitCode ?? '—'} · ${value.elapsedMs ?? '—'} ms`,
-      value.exitSignal || '', pretty(value.identity ?? {}), value.stderr || ''].filter(Boolean).join('\n'));
-  }
-  log.length = Math.min(log.length, 24);
-  $('log').textContent = log.join('\n\n');
+const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+const themeKey = 'agent-cli-lab-theme';
+let selectedTheme;
+try { selectedTheme = localStorage.getItem(themeKey); } catch { /* Browser storage can be disabled. */ }
+if (!['light', 'dark'].includes(selectedTheme)) selectedTheme = null;
+function renderTheme() {
+  const dark = selectedTheme ? selectedTheme === 'dark' : systemTheme.matches;
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  $('theme-icon').textContent = dark ? '☀' : '☾';
+  $('theme-label').textContent = dark ? '白天' : '黑夜';
+  $('theme-toggle').setAttribute('aria-label', dark ? '切换至白天' : '切换至黑夜');
+}
+systemTheme.addEventListener('change', renderTheme);
+$('theme-toggle').addEventListener('click', () => {
+  selectedTheme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  try { localStorage.setItem(themeKey, selectedTheme); } catch { /* The current window can still switch. */ }
+  renderTheme();
+});
+renderTheme();
+
+const scrollTimers = new WeakMap();
+document.addEventListener('scroll', ({ target }) => {
+  if (!(target instanceof HTMLElement) || !target.matches('[data-scroll], textarea')) return;
+  clearTimeout(scrollTimers.get(target));
+  target.classList.add('is-scrolling');
+  scrollTimers.set(target, setTimeout(() => {
+    target.classList.remove('is-scrolling');
+    scrollTimers.delete(target);
+  }, 3000));
+}, { capture: true, passive: true });
+
+function followOutput(panel, update) {
+  const follow = panel.clientHeight > 0 && panel.scrollHeight - panel.scrollTop - panel.clientHeight <= 12;
+  update();
+  if (follow) panel.scrollTop = panel.scrollHeight;
 }
 
-async function call(input, { id = crypto.randomUUID(), onEvent = () => {} } = {}) {
-  const response = await fetch('/api/cli/run', post({ ...input, id }));
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw Error(describe(body.failure ?? 'HTTP ' + response.status));
-  }
-  let pendingLine = '', final;
-  const stream = response.body.pipeThrough(new TextDecoderStream());
-  for await (const chunk of stream) {
-    const lines = (pendingLine + chunk).split('\n');
-    pendingLine = lines.pop();
-    for (const line of lines) {
-      if (!line) continue;
-      const value = JSON.parse(line);
-      if (value.type === 'event') onEvent(value.jsonl);
-      else report(value);
-      if (value.type === 'result') final = value;
+const commands = { list: 'catalog agent list', show: 'catalog agent show', query: 'query', observe: 'query --format jsonl', execute: 'execute' };
+async function call(input, { id = crypto.randomUUID(), source, title, onEvent = () => {} } = {}) {
+  const { operation, agentKey } = input;
+  const origin = source ?? ({ list: 'catalog', show: 'catalog', diagnostic: 'tests' })[operation] ?? operation;
+  const command = title ?? commands[operation] ?? input.caseId;
+  const entry = beginCall(id, origin, agentKey ? command + ' · ' + agentKey : command, agentKey);
+  try {
+    const response = await fetch('/api/cli/run', post({ ...input, id }));
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw Error(describe(body.failure ?? 'HTTP ' + response.status));
     }
+    let pendingLine = '', final;
+    const stream = response.body.pipeThrough(new TextDecoderStream());
+    for await (const chunk of stream) {
+      const lines = (pendingLine + chunk).split('\n');
+      pendingLine = lines.pop();
+      for (const line of lines) {
+        if (!line) continue;
+        const value = JSON.parse(line);
+        if (value.type === 'event') onEvent(value.jsonl);
+        if (value.type === 'start') updateCall(entry, { invocation: value.invocation, identity: value.identity });
+        if (value.type === 'result') final = value;
+      }
+    }
+    if (!final || pendingLine) throw Error('CLI 响应在收到退出结果前中断。');
+    const { identity, exitCode, exitSignal, elapsedMs, rawStdout, stderr, ok, failure } = final;
+    updateCall(entry, { identity, end: { outcome: ok ? '已完成' : describe(failure), exitCode, exitSignal, elapsedMs, stdout: rawStdout, stderr } });
+    return final;
+  } catch (error) {
+    updateCall(entry, { error: error.message });
+    throw error;
   }
-  if (!final || pendingLine) throw Error('CLI 响应在收到退出结果前中断。');
-  return final;
 }
 
 function notice(text = '') {
@@ -103,6 +138,7 @@ function syncButtons() {
     document.querySelector(`[data-view="${page}"] [data-cancel]`).disabled = page !== pending?.page || pending.cancelled;
   }
   $('execute-capability').hidden = !agentInfo || agentInfo.canExecute === true;
+  $('execute-example').disabled = busy;
   $('new-chat').disabled = Boolean(pending);
   $('test-all').disabled = busy || !testCases.length;
   $('test-stop').disabled = pending?.page !== 'tests' || pending.cancelled;
@@ -171,6 +207,7 @@ async function refresh() {
     }
     await loadAgent();
   } catch (error) {
+    agentInfo = null;
     notice(error.message);
   } finally {
     refreshing = false;
@@ -184,13 +221,25 @@ function resetChat() {
   $('conversation').replaceChildren();
 }
 
-function bubble(kind, title, content) {
+function bubble(kind, title, content, callId) {
   const element = document.createElement('div');
   element.className = 'bubble ' + kind;
+  const heading = document.createElement('div');
+  heading.className = 'bubble-heading';
   const label = document.createElement('small');
   label.textContent = title;
-  element.append(label, document.createTextNode(content));
-  $('conversation').append(element);
+  heading.append(label);
+  if (callId) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'text-button';
+    button.textContent = 'CLI 记录';
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.addEventListener('click', () => openHistory({ id: callId, source: 'query' }));
+    heading.append(button);
+  }
+  element.append(heading, document.createTextNode(content));
+  followOutput($('chat-history'), () => $('conversation').append(element));
 }
 
 function selectedSkills(page) {
@@ -230,7 +279,7 @@ async function run(page) {
     const input = { operation, agentKey, message, skills, files, options: advancedOptions(page) };
     if (page === 'chat') {
       if (chatId) input.chatId = chatId;
-      bubble('user', '你', message);
+      bubble('user', '你', message, job.id);
     }
     if (page === 'execute') {
       try {
@@ -238,6 +287,7 @@ async function run(page) {
         input.schema = JSON.parse($('execute-schema').value);
       } catch { throw Error('请检查 Input 和 Schema 的 JSON 语法。'); }
       $('execute-output').textContent = '等待 CLI 退出…';
+      $('execute-panel').scrollTop = 0;
     }
     const events = $('events');
     const lines = [];
@@ -246,7 +296,7 @@ async function run(page) {
     const value = await call(input, { id: job.id, onEvent(line) {
       lines.push(line);
       if (lines.length > 400) lines.shift();
-      events.textContent = lines.join('\n');
+      followOutput($('event-panel'), () => { events.textContent = lines.join('\n'); });
     } });
     const status = value.ok ? '已完成' : describe(value.failure);
     if (page === 'chat') {
@@ -258,7 +308,9 @@ async function run(page) {
         $('chat-files').value = '';
       }
     } else if (page === 'observe') {
-      events.textContent = [...lines, '', status, pretty(value.identity), value.stderr || ''].join('\n').trim();
+      followOutput($('event-panel'), () => {
+        events.textContent = [...lines, '', status, pretty(value.identity), value.stderr || ''].join('\n').trim();
+      });
     } else {
       $('execute-output').textContent = [status, pretty(value.identity), value.result ? pretty(value.result) : value.stderr].filter(Boolean).join('\n');
     }
@@ -364,7 +416,8 @@ $('provider-test').addEventListener('click', async () => {
   syncButtons();
   $('provider-status').textContent = '正在用 Lab 助手验证模型请求…';
   try {
-    const result = await call({ operation: 'diagnostic', caseId: 'query-text', agentKey: 'lab-assistant' });
+    const result = await call({ operation: 'diagnostic', caseId: 'query-text', agentKey: 'lab-assistant' },
+      { source: 'provider', title: '测试 Provider' });
     $('provider-status').textContent = result.ok ? `已收到模型回复（${result.elapsedMs} ms）。` :
       `${describe(result.failure)} 已记录 CLI 返回。`;
   } catch (error) { $('provider-status').textContent = error.message; }
@@ -406,6 +459,7 @@ function showTestResult(item, result) {
   $('test-title').textContent = item.command;
   $('test-stdout').textContent = result?.stdout || '—';
   $('test-stderr').textContent = result?.stderr || '—';
+  $('test-stderr').parentElement.scrollTop = 0;
   $('test-status').textContent = result ? `退出码 ${result.exitCode ?? '—'} · ${result.elapsedMs} ms · ${result.ok ? '已完成' : describe(result.failure)}` :
     '该命令尚未运行。';
 }
@@ -424,7 +478,8 @@ async function runTests(items) {
       $('test-stdout').textContent = '—';
       $('test-stderr').textContent = '—';
       try {
-        const result = await call({ operation: 'diagnostic', caseId: item.id, agentKey: $('agent').value || undefined }, { id: job.id });
+        const result = await call({ operation: 'diagnostic', caseId: item.id, agentKey: $('agent').value || undefined },
+          { id: job.id, title: item.command });
         testResults.set(item.id, result);
         $('exit-' + item.id).textContent = result.exitCode ?? '—';
         showTestResult(item, result);
@@ -456,6 +511,30 @@ $('test-stop').addEventListener('click', () => { void cancelPending('tests'); })
 
 $('refresh').addEventListener('click', refresh);
 $('new-chat').addEventListener('click', resetChat);
+const examplePicker = $('execute-example');
+const exampleFields = ['message', 'input', 'schema'].map(name => $('execute-' + name));
+let customExample;
+for (const [id, { label }] of Object.entries(executeExamples)) examplePicker.add(new Option(label, id));
+examplePicker.add(new Option('自定义', ''));
+function loadExample() {
+  const example = executeExamples[examplePicker.value];
+  const values = example ? [example.message, pretty(example.input), pretty(example.schema)] : customExample;
+  if (values) exampleFields.forEach((field, index) => { field.value = values[index]; field.scrollTop = 0; });
+  if (example && $('execute-files').files.length) {
+    $('execute-files').value = '';
+    $('file-fields').replaceChildren();
+  }
+  $('execute-form').scrollTop = 0;
+  $('execute-output').textContent = '等待执行';
+}
+examplePicker.addEventListener('change', loadExample);
+for (const field of exampleFields) {
+  field.addEventListener('input', () => {
+    examplePicker.value = '';
+    customExample = exampleFields.map(input => input.value);
+  });
+}
+loadExample();
 $('execute-files').addEventListener('change', () => {
   $('file-fields').replaceChildren(...[...$('execute-files').files].map((file, index) => {
     const label = document.createElement('label');

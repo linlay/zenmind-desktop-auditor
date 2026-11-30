@@ -1,6 +1,6 @@
 # Agent CLI Lab
 
-本机 Desktop WebApp，应用 ID 为 `webapp-673df94e2b8c1a05`。页头的智能体选择供对话、JSONL、结构化执行和 CLI 测试共用。前端请求同源 Node API，后端以绝对路径和参数数组启动独立 `agent-platform`。每次调用在 CLI 进程内装配运行时，输出结果后退出。
+本机 Desktop WebApp，应用 ID 为 `webapp-673df94e2b8c1a05`。页头的智能体选择供对话、JSONL、结构化执行和 CLI 测试共用。前端请求同源 Node API，后端从宿主提供的 PATH 按命令名和参数数组启动独立 CLI。每次调用在 CLI 进程内装配运行时，输出结果后退出。
 
 ```sh
 npm ci
@@ -8,7 +8,7 @@ npm test
 npm run build -- --desktop-repo ../../zenmind-desktop
 ```
 
-从 Desktop 本地应用页导入 `build/agent-cli-lab.zip`。当前 Desktop 导入器使用带应用 ID 外层目录的 ZIP。Lab 根据已安装的 Platform 清单查找 CLI。也可以在 WebApp 设置的「独立 Platform CLI 路径」指定支持 `--runtime-dir` 的本机二进制，保存后重启 Lab。
+从 Desktop 本地应用页导入 `build/agent-cli-lab.zip`。运行需要 Desktop 将当前 Platform CLI 提供给 WebApp 后端 PATH。macOS 使用 `agent-platform`，Windows 使用 `agent-platform.exe`。在「CLI 测试」运行 `--version` 可以查看该次调用的实际版本。
 
 ## 应用资源与模型
 
@@ -20,8 +20,10 @@ npm run build -- --desktop-repo ../../zenmind-desktop
 
 ## 使用与 CLI 测试
 
-普通对话和 JSONL 支持多文件。结构化执行按 Schema 校验结果，命名附件使用 `{"$file":"file1"}` 引用。高级 CLI 参数位于各运行页，结果保存本次退出码、耗时、Chat/Run 身份和脱敏诊断。
+普通对话和 JSONL 支持多文件。结构化执行页头可选择客服工单分流、会议行动项提取、订单金额核算和通知摘要与标签，自动填入 `--message`、`--input-file` 的 JSON 与 `--output-schema` 的 JSON Schema。可直接执行，也可修改示例。命名附件使用 `{"$file":"file1"}` 引用。高级 CLI 参数位于各运行页。
 
-CLI 测试页的命令列表独立滚动。测试运行真实子进程，逐项展示 stdout、stderr 和退出码。批量运行覆盖目录、版本、帮助、remote/profile 的本地夹具、WebApp 打包、健康、JWT 校验、频道、连接器、恢复、迁移、资源同步和内置清单。管理类用例在临时目录使用夹具。部分用例有意测试未满足前置条件时的返回。文本 Query 和纯 JSON Execute 可单独运行并使用当前 Provider。Query 和 Execute 各有一个本机测试 Provider 用例，可以在没有模型账号时验证独立 CLI 的真实返回；模型回复由测试夹具提供。
+侧栏「CLI 调用记录」收集当前页面会话最近 120 次调用，每次一条。对话每轮的「CLI 记录」定位到对应调用，「执行记录」列出历次结构化执行。详情显示程序名、真实参数数组、stdin 或 JSON 文件内容、身份、退出码、耗时及 stdout/stderr。已知凭据、Lab 数据目录和调用临时目录会脱敏，超长内容会标记截断。刷新页面会清空会话记录。
 
-设置 `CLI_LAB_DESKTOP` 和 `CLI_LAB_BINARY` 为 Desktop 源码目录和独立 CLI 的绝对路径。Desktop 需已有 `dist-electron`，Lab 需先生成 ZIP。运行 `npm test` 会从真实 ZIP 导入并使用本机模型夹具验证运行结果。
+CLI 测试页的命令列表与输出各占满可用高度并独立滚动。对话记录、JSONL 事件和结构化执行结果在各自的区域滚动。页头可以切换米黄纸面与暖炭灰纸面。测试运行真实子进程，逐项展示 stdout、stderr 和退出码。批量运行覆盖目录、版本、帮助、remote/profile 的本地夹具、WebApp 打包、健康、JWT 校验、频道、连接器、恢复、迁移、资源同步和内置清单。管理类用例在临时目录使用夹具。部分用例有意测试未满足前置条件时的返回。文本 Query 和纯 JSON Execute 可单独运行并使用当前 Provider。Query 和 Execute 各有一个本机测试 Provider 用例，可以在没有模型账号时验证独立 CLI 的真实返回；模型回复由测试夹具提供。
+
+设置 `CLI_LAB_DESKTOP` 和 `CLI_LAB_CLI_DIR` 为 Desktop 源码目录及测试 CLI 所在目录。Desktop 需已有 `dist-electron`，Lab 需先生成 ZIP。运行 `npm test` 会从真实 ZIP 导入，为隔离测试的后端提供 PATH，并使用本机模型夹具验证运行结果。

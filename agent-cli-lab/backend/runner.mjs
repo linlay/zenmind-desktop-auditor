@@ -3,13 +3,14 @@ import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { performance } from 'node:perf_hooks';
-import { cliEnvironment } from './platform.mjs';
+import { cliEnvironment, cliProgram } from './platform.mjs';
 import { diagnosticFile, getDiagnostic } from './cases.mjs';
 
 const MAX_FILES = 8;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_STDOUT = 8 * 1024 * 1024;
 const MAX_STDERR = 128 * 1024;
+const RECORD_LIMIT = 64 * 1024;
 const operations = ['list', 'show', 'query', 'observe', 'execute', 'diagnostic'];
 const agentPattern = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/u;
 const idPattern = /^[a-zA-Z0-9_-]{1,128}$/u;
@@ -88,12 +89,11 @@ export function validate(input) {
 async function command(input, runtimeDir, directory) {
   const { operation, agentKey, files, chatId } = input;
   const runtime = ['--runtime-dir', runtimeDir];
-  const runtimeDisplay = ' --runtime-dir <Lab 数据目录>';
   if (operation === 'list') {
-    return { args: ['catalog', 'agent', 'list', ...runtime], shown: 'agent-platform catalog agent list' + runtimeDisplay };
+    return { args: ['catalog', 'agent', 'list', ...runtime] };
   }
   if (operation === 'show') {
-    return { args: ['catalog', 'agent', 'show', agentKey, ...runtime], shown: 'agent-platform catalog agent show ' + agentKey + runtimeDisplay };
+    return { args: ['catalog', 'agent', 'show', agentKey, ...runtime] };
   }
 
   const execute = operation === 'execute';
@@ -101,23 +101,16 @@ async function command(input, runtimeDir, directory) {
   const format = operation === 'observe' ? 'jsonl' : 'json';
   const timeout = (input.options?.timeout ?? 300) + 's';
   const args = [name, ...runtime, '--agent', agentKey, '--format', format, '--timeout', timeout];
-  let shown = `agent-platform ${name}${runtimeDisplay} --agent ${agentKey} --format ${format} --timeout ${timeout}`;
   const { requestId, accessLevel, model, planning, editing, references } = input.options ?? {};
   for (const [flag, value] of [['request-id', requestId], ['access-level', accessLevel], ['model', model]]) {
-    if (value !== undefined) { args.push('--' + flag, value); shown += ' --' + flag + ' ' + value; }
+    if (value !== undefined) args.push('--' + flag, value);
   }
   for (const [flag, value] of [['planning', planning], ['editing', editing]]) {
-    if (value !== undefined) { args.push('--' + flag + '=' + value); shown += ' --' + flag + '=' + value; }
+    if (value !== undefined) args.push('--' + flag + '=' + value);
   }
-  if (references !== undefined) { args.push('--references', JSON.stringify(references)); shown += ' --references <引用>'; }
-  if (chatId) {
-    args.push('--chat', chatId);
-    shown += ' --chat ' + chatId;
-  }
-  if (input.skills !== undefined) {
-    args.push('--skills', input.skills.join(',') || 'none');
-    shown += input.skills.length ? ' --skills <已选技能>' : ' --skills none';
-  }
+  if (references !== undefined) args.push('--references', JSON.stringify(references));
+  if (chatId) args.push('--chat', chatId);
+  if (input.skills !== undefined) args.push('--skills', input.skills.join(',') || 'none');
   for (const [index, file] of files.entries()) {
     // A subdirectory preserves the user's basename without allowing collisions with JSON inputs.
     const parent = path.join(directory, String(index));
@@ -125,15 +118,16 @@ async function command(input, runtimeDir, directory) {
     const target = path.join(parent, file.name);
     await writeFile(target, file.data, { flag: 'wx', mode: 0o600 });
     args.push('--file', execute ? file.field + '=' + target : target);
-    shown += execute ? ' --file ' + file.field + '=<临时文件>' : ' --file <临时文件>';
   }
-  if (!execute) return { args, shown: shown + ' < <消息>', stdin: input.message };
+  if (!execute) return { args, stdin: input.message };
   const schema = path.join(directory, 'schema.json');
   const data = path.join(directory, 'input.json');
-  await writeFile(schema, JSON.stringify(input.schema), { mode: 0o600 });
-  await writeFile(data, JSON.stringify(input.input === undefined ? {} : input.input), { mode: 0o600 });
+  const schemaJson = JSON.stringify(input.schema);
+  const inputJson = JSON.stringify(input.input === undefined ? {} : input.input);
+  await writeFile(schema, schemaJson, { mode: 0o600 });
+  await writeFile(data, inputJson, { mode: 0o600 });
   args.push('--output-schema', schema, '--input-file', data, '--message=' + input.message);
-  return { args, shown: shown + ' --output-schema <Schema> --input-file <输入> --message=<任务说明>' };
+  return { args, schemaJson, inputJson };
 }
 
 function redact(text, secrets) {
@@ -144,33 +138,45 @@ function redact(text, secrets) {
   return text.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/gu, '<redacted>');
 }
 
-export async function runCli(input, { env, tmpRoot, runtimeDir, resolveCli, providerSecret, signal, cancel, emit }) {
+function recordText(text) {
+  return text.length > RECORD_LIMIT ? text.slice(0, RECORD_LIMIT) + '\n[余下内容已截断]' : text;
+}
+
+export async function runCli(input, { env, tmpRoot, runtimeDir, providerSecret, signal, cancel, emit }) {
   const start = performance.now();
-  let cli, directory, diagnostic;
-  let exitCode = null, exitSignal = null, stderr = '', stdout = '', failure = '';
+  let program, directory, diagnostic;
+  let exitCode = null, exitSignal = null, stderr = '', stdout = '', rawStdout = '', failure = '';
   const identity = input.agentKey ? { agentKey: input.agentKey, ...(input.chatId && { chatId: input.chatId }) } : {};
   let parsed = null;
   const secrets = [runtimeDir, providerSecret];
   try {
-    cli = await resolveCli(signal);
-    secrets.push(cli.binary);
+    program = cliProgram();
+    const safeEnv = cliEnvironment(env);
+    if (!safeEnv.PATH?.trim()) throw readField('cli_not_found');
+    signal.throwIfAborted();
     directory = await mkdtemp(path.join(tmpRoot, 'call-'));
     secrets.push(directory);
-    const safeEnv = cliEnvironment(env);
     const diagnosticCase = getDiagnostic(input.caseId);
     if (input.operation === 'diagnostic') diagnostic = await diagnosticCase.prepare({
-      binary: cli.binary, directory, runtimeDir, env: safeEnv, agent: input.agentKey || 'lab-assistant', signal
+      binary: program, directory, runtimeDir, env: safeEnv, agent: input.agentKey || 'lab-assistant', signal
     });
     const execution = diagnostic ?? await command(input, runtimeDir, directory);
     signal.throwIfAborted();
-    emit({ type: 'start', version: cli.version, command: execution.shown ?? 'agent-platform ' + diagnosticCase.command, identity: { ...identity } });
-    const child = spawn(cli.binary, execution.args, {
+    const invocation = {
+      program,
+      argv: execution.args.map(arg => redact(arg.replaceAll(runtimeDir, '<Lab 数据目录>')
+        .replaceAll(directory, '<临时目录>'), secrets))
+    };
+    for (const key of ['stdin', 'inputJson', 'schemaJson']) {
+      if (execution[key] !== undefined) invocation[key] = recordText(redact(execution[key], secrets));
+    }
+    const child = spawn(program, execution.args, {
       env: { ...safeEnv, ...execution.env },
       cwd: directory, shell: false, windowsHide: process.platform === 'win32',
       stdio: [execution.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe']
     });
     const stdoutDecoder = new StringDecoder('utf8'), stderrDecoder = new StringDecoder('utf8');
-    let pending = '', bytes = 0, errorBytes = 0, killTimer, spawnError = false;
+    let pending = '', bytes = 0, errorBytes = 0, killTimer, spawnError;
     const stop = () => {
       if (!child.pid || child.exitCode !== null || child.signalCode) return;
       if (process.platform === 'win32') {
@@ -186,9 +192,12 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, resolveCli, prov
         killTimer.unref();
       }
     };
-    const handleLine = line => {
-      if (!line.trim()) return;
+    const handleLine = (line, ending = '') => {
       const jsonl = redact(line, secrets);
+      if (rawStdout.length <= RECORD_LIMIT) {
+        rawStdout += (jsonl + ending).slice(0, RECORD_LIMIT + 1 - rawStdout.length);
+      }
+      if (!jsonl.trim()) return;
       try {
         const value = JSON.parse(jsonl);
         if (['request.query', 'chat.start', 'run.start', 'awaiting.ask', 'run.complete'].includes(value.type) && !value.taskId) {
@@ -206,13 +215,14 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, resolveCli, prov
       if (input.operation !== 'observe') { stdout += text; return; }
       const lines = (pending + text).split('\n');
       pending = lines.pop() ?? '';
-      for (const line of lines) handleLine(line);
+      for (const line of lines) handleLine(line, '\n');
     });
     child.stderr.on('data', chunk => {
       if (errorBytes < MAX_STDERR) stderr += stderrDecoder.write(chunk.subarray(0, MAX_STDERR - errorBytes));
       errorBytes += chunk.length;
     });
-    child.once('error', () => { spawnError = true; });
+    child.once('spawn', () => emit({ type: 'start', invocation, identity: { ...identity } }));
+    child.once('error', error => { spawnError = error; });
     const closed = new Promise(resolve => child.once('close', (code, reason) => resolve([code, reason])));
     signal.addEventListener('abort', stop, { once: true });
     if (signal.aborted) stop();
@@ -221,7 +231,7 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, resolveCli, prov
     clearTimeout(killTimer);
     signal.removeEventListener('abort', stop);
     if (input.operation === 'observe') handleLine(pending + stdoutDecoder.end());
-    else stdout = redact(stdout + stdoutDecoder.end(), secrets);
+    else rawStdout = stdout = redact(stdout + stdoutDecoder.end(), secrets);
     stderr = redact(stderr + stderrDecoder.end(), secrets);
     if (errorBytes > MAX_STDERR) stderr += '\n[stderr 已截断]';
 
@@ -244,8 +254,10 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, resolveCli, prov
     if (exitCode === 0 && ((input.operation === 'list' && !Array.isArray(parsed)) ||
         (input.operation === 'show' && parsed?.agentKey !== input.agentKey))) failure ||= 'invalid_catalog_result';
     if (input.operation === 'observe' && exitCode === 0 && !identity.runId) failure ||= 'invalid_observe_result';
-    if (spawnError) failure = 'cli_spawn_failed';
-    else if (exitCode === 4) failure = 'awaiting';
+    if (spawnError) {
+      exitCode = null;
+      failure = spawnError.code === 'ENOENT' ? 'cli_not_found' : 'cli_unavailable';
+    } else if (exitCode === 4) failure = 'awaiting';
     else if (exitCode === 3) failure = 'execute_failure';
     else if (exitCode === 124) failure = 'cli_timeout';
     else if (stderr.includes('runtime directory in use')) failure = 'cli_busy';
@@ -253,11 +265,12 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, resolveCli, prov
   } catch (error) {
     if (Number.isInteger(error.code)) {
       exitCode = error.code;
-      stdout = redact(error.stdout ?? '', secrets);
+      rawStdout = stdout = redact(error.stdout ?? '', secrets);
       stderr = redact(error.stderr ?? '', secrets);
       failure = 'cli_failed';
     } else {
-      failure = typeof error.code === 'string' && /^[a-z_]+$/u.test(error.code) ? error.code : 'cli_unavailable';
+      if (program && error.path === program && error.code === 'ENOENT') failure = 'cli_not_found';
+      else failure = typeof error.code === 'string' && /^[a-z_]+$/u.test(error.code) ? error.code : 'cli_unavailable';
     }
   } finally {
     try { await diagnostic?.cleanup?.(); }
@@ -268,6 +281,7 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, resolveCli, prov
     }
   }
   if (signal.aborted) failure = String(signal.reason || 'cancelled');
-  return { type: 'result', ok: !failure, failure, version: cli?.version, identity, exitCode, exitSignal,
-    elapsedMs: Math.round(performance.now() - start), stderr, ...(parsed !== null ? { result: parsed } : stdout ? { stdout } : {}) };
+  return { type: 'result', ok: !failure, failure, identity, exitCode, exitSignal,
+    elapsedMs: Math.round(performance.now() - start), stderr, rawStdout: recordText(rawStdout),
+    ...(parsed !== null ? { result: parsed } : stdout ? { stdout } : {}) };
 }
