@@ -1,0 +1,29 @@
+{
+  "name": "personal-workbench",
+  "version": "0.1.28",
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "npm run build && npm start",
+    "build": "npm run build:webapp",
+    "start": "node backend/server.mjs --serve-frontend",
+    "dev:local": "npm run dev",
+    "start:backend": "node backend/server.mjs",
+    "build:webapp": "npm --prefix .dev run build:webapp",
+    "build:backend": "npm --prefix .dev run build:backend",
+    "package:webapp": "npm run build:webapp && npm run package:platform",
+    "package:platform": "node .pack-platform.mjs",
+    "prepare:desktop": "npm run build:webapp && node .dev/scripts/prepare-desktop.mjs",
+    "test": "npm --prefix .dev test",
+    "test:webapp": "npm --prefix .dev run test:webapp",
+    "typecheck": "npm --prefix .dev run typecheck",
+    "dev:sites": "npm --prefix .dev run dev:sites --",
+    "build:sites": "npm --prefix .dev run build:sites --",
+    "start:sites": "npm --prefix .dev run start:sites --",
+    "lint": "npm --prefix .dev run lint --",
+    "format": "npm --prefix .dev run format --"
+  }
+}

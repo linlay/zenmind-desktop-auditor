@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 2,
+  "id": "webapp-fce2cc7b63e1b57b",
+  "key": "personal-workbench",
+  "label": "个人工作台",
+  "version": "0.1.28",
+  "hosting": "desktop",
+  "target": "any",
+  "authentication": { "mode": "none" },
+  "appConfig": {},
+  "frontend": {
+    "root": "frontend",
+    "index": "index.html",
+    "routeConfig": {
+      "backendPrefixes": [
+        "/api"
+      ]
+    }
+  },
+  "backend": {
+    "command": {
+      "type": "electron-node",
+      "entry": "backend/server.mjs"
+    },
+    "args": [],
+    "env": {},
+    "health": {
+      "type": "http",
+      "path": "/api/health",
+      "startupTimeoutMs": 12000
+    },
+    "shutdownTimeoutMs": 3000
+  },
+  "userConfig": {
+    "fields": [
+      {
+        "name": "reminderGroupName",
+        "label": "提醒群名称",
+        "type": "text",
+        "default": "agent gateway",
+        "required": false,
+        "description": "未填写 chatId 时按群名精确匹配；存在同名群时不会发送。"
+      },
+      {
+        "name": "reminderChatId",
+        "label": "提醒群 chatId",
+        "type": "text",
+        "default": "",
+        "required": false,
+        "description": "选填；填写后优先使用此群 ID，并核对当前账号能访问该群。"
+      },
+      {
+        "name": "documentUrl",
+        "label": "督办文档链接",
+        "type": "text",
+        "default": "https://doc.weixin.qq.com/smartsheet/s3_AYoAMwaaANcCNZJC3DrzHTKS525IA?tab=YTovCC&viewId=vSi9wU",
+        "required": true,
+        "description": "文档 ID 和视图 ID 从链接解析；需为企业微信智能表格链接。"
+      },
+      {
+        "name": "sheetTitle",
+        "label": "督办子表名称",
+        "type": "text",
+        "default": "框架跟进明细",
+        "required": true
+      },
+      {
+        "name": "viewId",
+        "label": "督办视图 ID",
+        "type": "text",
+        "default": "",
+        "required": false,
+        "description": "选填，覆盖文档链接中的 viewId。"
+      },
+      {
+        "name": "openStates",
+        "label": "未完成状态",
+        "type": "text",
+        "default": "待办,处理中,待发布,待验证,验证未通过",
+        "required": true,
+        "description": "以逗号分隔，必须与文档中的状态选项一致。"
+      },
+      {
+        "name": "todoState",
+        "label": "待办状态名称",
+        "type": "text",
+        "default": "待办",
+        "required": true,
+        "description": "用于“其中待办”统计，必须包含在未完成状态中。"
+      },
+      {
+        "name": "titleField",
+        "label": "事项标题字段",
+        "type": "text",
+        "default": "问题描述",
+        "required": true
+      },
+      {
+        "name": "ownerField",
+        "label": "处理人字段",
+        "type": "text",
+        "default": "处理人",
+        "required": true
+      },
+      {
+        "name": "statusField",
+        "label": "状态字段",
+        "type": "text",
+        "default": "状态",
+        "required": true
+      },
+      {
+        "name": "createdField",
+        "label": "提出时间字段",
+        "type": "text",
+        "default": "提出时间",
+        "required": true
+      },
+      {
+        "name": "dueField",
+        "label": "截止时间字段",
+        "type": "text",
+        "default": "预计修复时间",
+        "required": true
+      },
+      {
+        "name": "projectField",
+        "label": "项目字段",
+        "type": "text",
+        "default": "项目",
+        "required": true
+      },
+      {
+        "name": "weatherCity",
+        "label": "天气城市名称",
+        "type": "text",
+        "default": "上海",
+        "required": true,
+        "description": "展示名称；实际天气地点由下面的经纬度决定。"
+      },
+      {
+        "name": "weatherLatitude",
+        "label": "天气纬度",
+        "type": "number",
+        "default": 31.2304,
+        "min": -90,
+        "max": 90,
+        "step": 0.0001,
+        "required": true
+      },
+      {
+        "name": "weatherLongitude",
+        "label": "天气经度",
+        "type": "number",
+        "default": 121.4737,
+        "min": -180,
+        "max": 180,
+        "step": 0.0001,
+        "required": true
+      },
+      {
+        "name": "stockWatchlist",
+        "label": "自选股列表",
+        "type": "textarea",
+        "default": "105.NVDA|英伟达|chip\n1.688256|寒武纪|chip\n116.02513|智谱|model\n116.00100|MiniMax|model",
+        "required": true,
+        "description": "每行：东方财富证券 ID|显示名称|分类。分类为 chip、model 或 other；最多 20 只。",
+        "rows": 4
+      },
+      {
+        "name": "proposerField",
+        "label": "提出人字段",
+        "type": "text",
+        "default": "提出人",
+        "required": true
+      }
+    ]
+  }
+}

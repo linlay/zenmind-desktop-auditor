@@ -23,6 +23,3 @@
 .idea/
 .DS_Store
 Thumbs.db
-
-# Independently versioned local workspace
-/personal-workbench/
