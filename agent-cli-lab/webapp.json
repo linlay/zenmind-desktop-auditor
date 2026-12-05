@@ -3,7 +3,7 @@
   "id": "webapp-673df94e2b8c1a05",
   "key": "agent-cli-lab",
   "label": "Agent CLI Lab",
-  "version": "0.1.6",
+  "version": "0.1.8",
   "target": "any",
   "frontend": {
     "root": "frontend",

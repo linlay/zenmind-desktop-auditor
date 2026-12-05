@@ -1,9 +1,11 @@
+import { awaitingCard } from './awaiting.mjs';
 import { executeExamples } from './execute-examples.mjs';
+import { setupComposerOptions } from './composer-options.mjs';
 import { beginCall, openHistory, updateCall } from './call-history.mjs';
 
 const $ = id => document.getElementById(id);
 const pretty = value => JSON.stringify(value, null, 2);
-const pages = { chat: '对话', observe: 'JSONL 事件观察', execute: '结构化执行', tests: 'CLI 测试', provider: '模型配置' };
+const pages = { chat: '对话 Query', observe: '事件 JSONL', execute: '执行 Execute', tests: 'CLI 测试', provider: '模型配置' };
 const work = ['chat', 'observe', 'execute'];
 const post = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Agent-CLI-Lab': '1' }, body: JSON.stringify(body) });
 const messages = {
@@ -17,7 +19,7 @@ const messages = {
   platform_unsupported: 'Agent CLI Lab 仅支持 macOS 和 Windows Desktop。',
   chat_not_owned: '该 Chat 不属于当前 Lab 会话或所选智能体。',
   cli_busy: '独立 CLI 正在占用 Lab 数据目录，请等待当前调用退出。',
-  awaiting: '运行正在等待人工处理，请查看等待信息。',
+  awaiting: '等待人工处理',
   cancelled: '调用已取消。',
   cli_timeout: 'CLI 调用超时。',
   files_too_large: '附件总大小超过 10 MiB。',
@@ -26,17 +28,25 @@ const messages = {
   duplicate_file_name: '附件文件名不能重复。'
 };
 let chatId = '', pending = null, refreshing = false, savingProvider = false;
-let agentInfo = null, testCases = [], testsLoaded = false, providerConfigured = false;
+let testCases = [], testsLoaded = false, providerConfigured = false;
+const agentSelections = { query: '', execute: '' };
+const agentDetails = new Map();
+const agentLists = { query: [], execute: [] };
 const testResults = new Map();
-const skillsFor = name => $(name + '-skills');
+const composer = Object.fromEntries(work.map(page => [page, setupComposerOptions($(page + '-options'), page)]));
+const currentPage = () => Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : 'chat';
+const agentRole = page => page === 'execute' ? 'execute' : 'query';
+const detailFor = page => agentDetails.get(agentSelections[agentRole(page)]);
 const describe = failure => messages[failure] || failure || '未知错误';
 
 function navigate() {
-  const page = Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : 'chat';
+  const page = currentPage();
   $('heading').textContent = pages[page];
   document.querySelectorAll('[data-view]').forEach(view => { view.hidden = view.dataset.view !== page; });
   if (page === 'tests') void loadTests();
   if (page === 'provider') void loadProvider();
+  showAgentPicker();
+  syncButtons();
   document.querySelectorAll('[data-page]').forEach(link => {
     if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -81,8 +91,8 @@ function followOutput(panel, update) {
   if (follow) panel.scrollTop = panel.scrollHeight;
 }
 
-const commands = { list: 'catalog agent list', show: 'catalog agent show', query: 'query', observe: 'query --format jsonl', execute: 'execute' };
-async function call(input, { id = crypto.randomUUID(), source, title, onEvent = () => {} } = {}) {
+const commands = { list: 'catalog agent list', show: 'catalog agent show', query: 'query --format jsonl', observe: 'query --format jsonl', execute: 'execute' };
+async function call(input, { id = crypto.randomUUID(), source, title, onEvent, onContent } = {}) {
   const { operation, agentKey } = input;
   const origin = source ?? ({ list: 'catalog', show: 'catalog', diagnostic: 'tests' })[operation] ?? operation;
   const command = title ?? commands[operation] ?? input.caseId;
@@ -101,7 +111,8 @@ async function call(input, { id = crypto.randomUUID(), source, title, onEvent = 
       for (const line of lines) {
         if (!line) continue;
         const value = JSON.parse(line);
-        if (value.type === 'event') onEvent(value.jsonl);
+        if (value.type === 'event') onEvent?.(value.jsonl);
+        if (value.type === 'query-content') onContent?.(value);
         if (value.type === 'start') updateCall(entry, { invocation: value.invocation, identity: value.identity });
         if (value.type === 'result') final = value;
       }
@@ -121,23 +132,27 @@ function notice(text = '') {
   $('connection-notice').textContent = text;
 }
 
-function fill(select, entries) {
-  const chosen = select.value;
-  select.replaceChildren(...entries.map(agent => new Option(`${agent.name || agent.key} (${agent.key})`, agent.key)));
-  if (entries.some(agent => agent.key === chosen)) select.value = chosen;
-  else if (entries.some(agent => agent.key === 'lab-assistant')) select.value = 'lab-assistant';
-  if (!entries.length) select.add(new Option('暂无可用智能体', ''));
+function showAgentPicker() {
+  const page = currentPage();
+  for (const role of ['query', 'execute']) {
+    $(role + '-agent-picker').hidden = page === 'provider' || role !== agentRole(page);
+    const select = $(role + '-agent');
+    select.replaceChildren(...agentLists[role].map(agent => new Option(agent.name || agent.key, agent.key)));
+    for (const option of select.options) option.title = option.value;
+    if (!select.options.length) select.add(new Option(role === 'execute' ? '暂无执行智能体' : '暂无对话智能体', ''));
+    select.value = agentSelections[role];
+  }
 }
 
 function syncButtons() {
   const busy = refreshing || savingProvider || Boolean(pending);
   $('refresh').disabled = busy;
-  $('agent').disabled = busy || !$('agent').value;
+  for (const role of ['query', 'execute']) $(role + '-agent').disabled = busy || !agentSelections[role];
   for (const page of work) {
-    $(page + '-send').disabled = busy || !agentInfo || (page === 'execute' && agentInfo.canExecute !== true);
+    $(page + '-send').disabled = busy || !detailFor(page) || (page === 'execute' && detailFor(page).canExecute !== true);
     document.querySelector(`[data-view="${page}"] [data-cancel]`).disabled = page !== pending?.page || pending.cancelled;
   }
-  $('execute-capability').hidden = !agentInfo || agentInfo.canExecute === true;
+  $('execute-capability').hidden = busy || agentLists.execute.length > 0;
   $('execute-example').disabled = busy;
   $('new-chat').disabled = Boolean(pending);
   $('test-all').disabled = busy || !testCases.length;
@@ -147,47 +162,15 @@ function syncButtons() {
   for (const button of document.querySelectorAll('[data-test-run]')) button.disabled = busy;
 }
 
-function renderSkills(target, detail) {
-  target.replaceChildren();
-  if (detail?.engine !== 'native') return;
-  const list = new Map();
-  for (const id of [...(detail.skills || []), ...Object.values(detail.connectorSkills || {}).flat()]) list.set(id, id);
-  for (const { id, displayName } of detail.selectableSkills || []) list.set(id, displayName && displayName !== id ? `${displayName} (${id})` : id);
-  const picker = document.createElement('details');
-  const summary = document.createElement('summary');
-  summary.textContent = '技能';
-  const label = document.createElement('label');
-  const mode = document.createElement('select');
-  mode.add(new Option('使用智能体默认技能', 'default'));
-  mode.add(new Option('不启用技能', 'none'));
-  if (list.size) mode.add(new Option('仅启用所选技能', 'selected'));
-  label.textContent = '本次调用';
-  label.append(mode);
-  const choices = document.createElement('div');
-  choices.hidden = true;
-  for (const [id, name] of list) {
-    const label = document.createElement('label');
-    label.className = 'skill-item';
-    const check = document.createElement('input');
-    check.type = 'checkbox';
-    check.value = id;
-    label.append(check, document.createTextNode(name));
-    choices.append(label);
-  }
-  mode.addEventListener('change', () => { choices.hidden = mode.value !== 'selected'; });
-  picker.append(summary, label, choices);
-  target.append(picker);
-}
-
-async function loadAgent() {
-  agentInfo = null;
-  for (const page of work) renderSkills(skillsFor(page), null);
-  const agentKey = $('agent').value;
-  if (!agentKey) return;
+async function loadAgent(agentKey) {
+  if (!agentKey || agentDetails.has(agentKey)) return;
   const response = await call({ operation: 'show', agentKey });
   if (!response.ok || response.result?.agentKey !== agentKey) throw Error(describe(response.failure || 'invalid_catalog_result'));
-  agentInfo = response.result;
-  for (const page of work) renderSkills(skillsFor(page), agentInfo);
+  agentDetails.set(agentKey, response.result);
+}
+
+function syncComposerAgents() {
+  for (const page of work) composer[page].setAgent(detailFor(page) ?? null);
 }
 
 async function refresh() {
@@ -195,21 +178,31 @@ async function refresh() {
   refreshing = true;
   syncButtons();
   notice();
+  agentDetails.clear();
   try {
     const response = await call({ operation: 'list' });
     if (!response.ok || !Array.isArray(response.result)) throw Error(describe(response.failure || 'invalid_catalog_result'));
-    const previous = $('agent').value;
-    const agents = response.result.filter(agent => typeof agent.key === 'string');
-    fill($('agent'), agents);
-    if (previous && previous !== $('agent').value) resetChat();
-    if (!agents.length && response.setupDirectory) {
-      notice('没有可用智能体。CLI 运行目录为 ' + response.setupDirectory);
+    const previousQuery = agentSelections.query;
+    const agents = response.result.filter(agent => typeof agent?.key === 'string');
+    for (const agent of agents) {
+      if (!agent.engine || agent.engine === 'native') await loadAgent(agent.key);
     }
-    await loadAgent();
+    agentLists.query = agents.filter(agent => agent.key !== 'lab-executor');
+    agentLists.execute = agents.filter(agent => agentDetails.get(agent.key)?.canExecute === true);
+    for (const [role, preferred] of [['query', 'lab-assistant'], ['execute', 'lab-executor']]) {
+      const available = agentLists[role];
+      if (!available.some(agent => agent.key === agentSelections[role])) {
+        agentSelections[role] = available.find(agent => agent.key === preferred)?.key ?? available[0]?.key ?? '';
+      }
+    }
+    await loadAgent(agentSelections.query);
+    showAgentPicker();
+    if (previousQuery && previousQuery !== agentSelections.query) resetChat();
+    if (!agents.length && response.setupDirectory) notice('没有可用智能体。CLI 运行目录为 ' + response.setupDirectory);
   } catch (error) {
-    agentInfo = null;
     notice(error.message);
   } finally {
+    syncComposerAgents();
     refreshing = false;
     syncButtons();
   }
@@ -238,19 +231,41 @@ function bubble(kind, title, content, callId) {
     button.addEventListener('click', () => openHistory({ id: callId, source: 'query' }));
     heading.append(button);
   }
-  element.append(heading, document.createTextNode(content));
+  const text = document.createTextNode(content);
+  element.append(heading, text);
   followOutput($('chat-history'), () => $('conversation').append(element));
+  return { element, label, text };
 }
 
-function selectedSkills(page) {
-  const target = skillsFor(page);
-  const mode = target.querySelector('select')?.value;
-  if (!mode || mode === 'default') return undefined;
-  if (mode === 'none') return [];
-  const selected = [...target.querySelectorAll('input:checked')].map(input => input.value);
-  if (!selected.length) throw Error('请选择至少一个技能，或选择不启用技能。');
-  return selected;
+function streamingReply() {
+  const { element, label, text } = bubble('assistant', '生成中', '');
+  element.setAttribute('aria-busy', 'true');
+  const blocks = new Map();
+  let frame = null;
+  const content = () => [...blocks.values()].filter(Boolean).join('\n\n');
+  return {
+    update({ contentId, action, text: patch }) {
+      if (action === 'remove') blocks.delete(contentId);
+      if (action === 'append') blocks.set(contentId, (blocks.get(contentId) ?? '') + patch);
+      if (action === 'replace') blocks.set(contentId, patch);
+      if (frame === null) frame = requestAnimationFrame(() => {
+        frame = null;
+        followOutput($('chat-history'), () => { text.data = content(); });
+      });
+    },
+    finish(status, finalText, fallback, awaiting) {
+      if (frame !== null) cancelAnimationFrame(frame);
+      followOutput($('chat-history'), () => {
+        label.textContent = status;
+        label.hidden = Boolean(awaiting);
+        text.data = (finalText ?? content()) || fallback;
+        if (awaiting) element.append(awaiting);
+        element.removeAttribute('aria-busy');
+      });
+    }
+  };
 }
+
 async function readFiles(page) {
   const files = [...$(page + '-files').files];
   if (files.length > 8 || files.reduce((sum, file) => sum + file.size, 0) > 10 * 1024 * 1024) throw Error('最多 8 个附件，总计 10 MiB。');
@@ -264,58 +279,71 @@ async function readFiles(page) {
 }
 
 async function run(page) {
-  if (pending || refreshing || savingProvider || !agentInfo || (page === 'execute' && agentInfo.canExecute !== true)) return;
+  if (pending || refreshing || savingProvider || !detailFor(page) || (page === 'execute' && detailFor(page).canExecute !== true)) return;
   const job = { page, id: crypto.randomUUID(), started: false, cancelled: false };
   pending = job;
   syncButtons();
   notice();
+  let reply;
   try {
     const operation = page === 'chat' ? 'query' : page;
-    const agentKey = $('agent').value;
+    const agentKey = agentSelections[agentRole(page)];
     const message = $(page + '-message').value;
-    const skills = selectedSkills(page);
+    const skills = composer[page].readSkills();
     const files = await readFiles(page);
     if (job.cancelled) throw Error(describe('cancelled'));
-    const input = { operation, agentKey, message, skills, files, options: advancedOptions(page) };
+    const input = { operation, agentKey, message, skills, files, options: composer[page].readOptions() };
     if (page === 'chat') {
       if (chatId) input.chatId = chatId;
       bubble('user', '你', message, job.id);
+      reply = streamingReply();
     }
     if (page === 'execute') {
       try {
         input.input = JSON.parse($('execute-input').value);
         input.schema = JSON.parse($('execute-schema').value);
       } catch { throw Error('请检查 Input 和 Schema 的 JSON 语法。'); }
+      showAwaiting('execute');
       $('execute-output').textContent = '等待 CLI 退出…';
       $('execute-panel').scrollTop = 0;
     }
     const events = $('events');
     const lines = [];
-    if (page === 'observe') events.textContent = '等待事件…';
+    if (page === 'observe') {
+      showAwaiting('observe');
+      events.textContent = '等待事件…';
+    }
     job.started = true;
-    const value = await call(input, { id: job.id, onEvent(line) {
+    const value = await call(input, { id: job.id, onContent: reply?.update, onEvent(line) {
       lines.push(line);
       if (lines.length > 400) lines.shift();
       followOutput($('event-panel'), () => { events.textContent = lines.join('\n'); });
     } });
-    const status = value.ok ? '已完成' : describe(value.failure);
+    const outputLimited = page === 'chat' && ['length', 'max_tokens', 'max_output_tokens'].includes(value.result?.finishReason);
+    const status = value.ok ? (outputLimited ? '模型达到输出上限' : '已完成') : describe(value.failure);
+    const awaiting = value.failure === 'awaiting' ? awaitingCard(value) : null;
     if (page === 'chat') {
       if (value.ok || value.failure === 'awaiting' || value.identity.runId) chatId = value.identity.chatId || chatId;
       if (chatId) $('chat-id').textContent = 'Chat ' + chatId + (value.identity.runId ? ' · Run ' + value.identity.runId : '');
-      bubble('assistant', status, value.result?.content || value.stderr || status);
+      const fallback = value.ok ? '本次没有返回正文。' : awaiting || value.failure === 'cancelled' ? '' : value.stderr || '';
+      reply.finish(status, value.result?.content, fallback, awaiting);
       if (value.ok) {
         $('chat-message').value = '';
         $('chat-files').value = '';
+        updateAttachmentCount('chat');
       }
     } else if (page === 'observe') {
+      showAwaiting(page, awaiting);
       followOutput($('event-panel'), () => {
         events.textContent = [...lines, '', status, pretty(value.identity), value.stderr || ''].join('\n').trim();
       });
     } else {
-      $('execute-output').textContent = [status, pretty(value.identity), value.result ? pretty(value.result) : value.stderr].filter(Boolean).join('\n');
+      showAwaiting(page, awaiting);
+      $('execute-output').textContent = [awaiting ? '' : status, pretty(value.identity), value.result ? pretty(value.result) : value.stderr].filter(Boolean).join('\n');
     }
     if (!value.ok && value.failure !== 'awaiting' && value.failure !== 'cancelled') notice(status);
   } catch (error) {
+    reply?.finish(error.message, undefined, error.message);
     notice(error.message);
   } finally {
     pending = null;
@@ -323,56 +351,33 @@ async function run(page) {
   }
 }
 
-function installOptions() {
-  for (const page of work) {
-    const group = document.querySelector('[data-options="' + page + '"]');
-    const grid = document.createElement('div');
-    grid.className = 'form-grid';
-    const fields = [
-      ['timeout', '超时（秒）', 'number'], ['requestId', '请求 ID', 'text'],
-      ['accessLevel', '审批档位', ['default', 'ask_for_approval', 'auto_approve', 'full_access']],
-      ...(page === 'execute' ? [] : [
-        ['model', '模型 Key', 'text'], ['planning', '规划模式', ['true', 'false']], ['editing', '编辑模式', ['true', 'false']]
-      ])
-    ];
-    for (const [key, title, type] of fields) {
-      const label = document.createElement('label');
-      label.textContent = title;
-      const input = document.createElement(Array.isArray(type) ? 'select' : 'input');
-      input.dataset.option = key;
-      if (Array.isArray(type)) {
-        input.add(new Option('使用默认值', ''));
-        for (const value of type) input.add(new Option(value, value));
-      } else {
-        input.type = type;
-        if (type === 'number') { input.min = '1'; input.max = '300'; input.placeholder = '300'; }
-      }
-      label.append(input);
-      grid.append(label);
-    }
-    const refLabel = document.createElement('label');
-    refLabel.textContent = '引用 JSON（skill、kbase、当前 Agent 的 Chat）';
-    const refs = document.createElement('textarea');
-    refs.dataset.option = 'references';
-    refs.rows = 2;
-    refs.placeholder = '[{"type":"skill","id":"example"}]';
-    refLabel.append(refs);
-    group.append(grid, refLabel);
-  }
+function showAwaiting(page, card) {
+  const target = $(page + '-awaiting');
+  target.replaceChildren(...(card ? [card] : []));
+  target.hidden = !card;
 }
-function advancedOptions(page) {
-  const options = {};
-  for (const input of document.querySelectorAll('[data-options="' + page + '"] [data-option]')) {
-    const key = input.dataset.option, value = input.value.trim();
-    if (!value) continue;
-    if (key === 'references') {
-      try { options[key] = JSON.parse(value); } catch { throw Error('引用须为有效的 JSON 数组。'); }
-    } else if (key === 'timeout') options[key] = Number(value);
-    else if (key === 'planning' || key === 'editing') options[key] = value === 'true';
-    else options[key] = value;
-  }
-  return options;
+
+function updateAttachmentCount(page) {
+  const files = [...$(page + '-files').files];
+  const count = $(page + '-file-count');
+  count.hidden = !files.length;
+  count.textContent = files.length;
+  count.parentElement.title = files.map(file => file.name).join('\n');
+  if (page === 'execute') $('execute-file-details').hidden = !files.length;
 }
+
+async function loadAbout() {
+  try {
+    const response = await fetch('/api/info');
+    if (!response.ok) return;
+    const { version } = await response.json();
+    if (typeof version !== 'string') return;
+    $('nav-version').textContent = 'v' + version;
+    $('about-version').textContent = 'v' + version;
+  } catch { /* The About dialog can still open. */ }
+}
+$('open-about').addEventListener('click', () => $('about-dialog').showModal());
+
 async function request(url, body = {}) {
   const response = await fetch(url, post(body));
   const result = await response.json();
@@ -478,7 +483,7 @@ async function runTests(items) {
       $('test-stdout').textContent = '—';
       $('test-stderr').textContent = '—';
       try {
-        const result = await call({ operation: 'diagnostic', caseId: item.id, agentKey: $('agent').value || undefined },
+        const result = await call({ operation: 'diagnostic', caseId: item.id, agentKey: agentSelections[item.id === 'execute-output' ? 'execute' : 'query'] || undefined },
           { id: job.id, title: item.command });
         testResults.set(item.id, result);
         $('exit-' + item.id).textContent = result.exitCode ?? '—';
@@ -523,8 +528,10 @@ function loadExample() {
   if (example && $('execute-files').files.length) {
     $('execute-files').value = '';
     $('file-fields').replaceChildren();
+    updateAttachmentCount('execute');
   }
   $('execute-form').scrollTop = 0;
+  showAwaiting('execute');
   $('execute-output').textContent = '等待执行';
 }
 examplePicker.addEventListener('change', loadExample);
@@ -547,19 +554,27 @@ $('execute-files').addEventListener('change', () => {
     return label;
   }));
 });
-$('agent').addEventListener('change', async () => {
-  resetChat();
+for (const role of ['query', 'execute']) $(role + '-agent').addEventListener('change', async event => {
+  const agentKey = event.currentTarget.value;
+  if (agentSelections[role] === agentKey) return;
+  agentSelections[role] = agentKey;
+  if (role === 'query') resetChat();
   refreshing = true;
   syncButtons();
   notice();
-  try { await loadAgent(); }
+  try { await loadAgent(agentKey); }
   catch (error) { notice(error.message); }
-  finally { refreshing = false; syncButtons(); }
+  finally {
+    syncComposerAgents();
+    refreshing = false;
+    syncButtons();
+  }
 });
 for (const page of work) {
+  $(page + '-files').addEventListener('change', () => updateAttachmentCount(page));
   $(page + '-form').addEventListener('submit', event => { event.preventDefault(); void run(page); });
   document.querySelector(`[data-view="${page}"] [data-cancel]`).addEventListener('click', () => { void cancelPending(page); });
 }
-installOptions();
 navigate();
 void refresh();
+void loadAbout();

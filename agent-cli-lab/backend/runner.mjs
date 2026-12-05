@@ -5,6 +5,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { performance } from 'node:perf_hooks';
 import { cliEnvironment, cliProgram } from './platform.mjs';
 import { diagnosticFile, getDiagnostic } from './cases.mjs';
+import { collectQueryOutput } from './query-output.mjs';
 
 const MAX_FILES = 8;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -98,7 +99,7 @@ async function command(input, runtimeDir, directory) {
 
   const execute = operation === 'execute';
   const name = execute ? 'execute' : 'query';
-  const format = operation === 'observe' ? 'jsonl' : 'json';
+  const format = execute ? 'json' : 'jsonl';
   const timeout = (input.options?.timeout ?? 300) + 's';
   const args = [name, ...runtime, '--agent', agentKey, '--format', format, '--timeout', timeout];
   const { requestId, accessLevel, model, planning, editing, references } = input.options ?? {};
@@ -147,7 +148,10 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, providerSecret, 
   let program, directory, diagnostic;
   let exitCode = null, exitSignal = null, stderr = '', stdout = '', rawStdout = '', failure = '';
   const identity = input.agentKey ? { agentKey: input.agentKey, ...(input.chatId && { chatId: input.chatId }) } : {};
+  const queryOutput = input.operation === 'query' ? collectQueryOutput() : null;
+  const jsonlOutput = Boolean(queryOutput || input.operation === 'observe');
   let parsed = null;
+  let awaiting;
   const secrets = [runtimeDir, providerSecret];
   try {
     program = cliProgram();
@@ -158,7 +162,8 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, providerSecret, 
     secrets.push(directory);
     const diagnosticCase = getDiagnostic(input.caseId);
     if (input.operation === 'diagnostic') diagnostic = await diagnosticCase.prepare({
-      binary: program, directory, runtimeDir, env: safeEnv, agent: input.agentKey || 'lab-assistant', signal
+      binary: program, directory, runtimeDir, env: safeEnv,
+      agent: input.agentKey || (input.caseId === 'execute-output' ? 'lab-executor' : 'lab-assistant'), signal
     });
     const execution = diagnostic ?? await command(input, runtimeDir, directory);
     signal.throwIfAborted();
@@ -202,17 +207,25 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, providerSecret, 
         const value = JSON.parse(jsonl);
         if (['request.query', 'chat.start', 'run.start', 'awaiting.ask', 'run.complete'].includes(value.type) && !value.taskId) {
           if (!identity.chatId && typeof value.chatId === 'string' && idPattern.test(value.chatId)) identity.chatId = value.chatId;
-          if (value.chatId === identity.chatId && typeof value.runId === 'string' && idPattern.test(value.runId)) identity.runId = value.runId;
-          if (value.chatId === identity.chatId && typeof value.awaitingId === 'string' && idPattern.test(value.awaitingId)) identity.awaitingId = value.awaitingId;
+          if (!identity.runId && value.chatId === identity.chatId && typeof value.runId === 'string' && idPattern.test(value.runId)) identity.runId = value.runId;
         }
-        emit({ type: 'event', jsonl });
+        if (value.type === 'awaiting.ask' && identity.chatId &&
+            (!value.chatId || value.chatId === identity.chatId) && (!value.runId || value.runId === identity.runId) &&
+            typeof value.awaitingId === 'string' && idPattern.test(value.awaitingId)) {
+          identity.awaitingId = value.awaitingId;
+          awaiting = value;
+        }
+        if (queryOutput) {
+          const update = queryOutput.add(value, identity);
+          if (update) emit({ type: 'query-content', ...update });
+        } else emit({ type: 'event', jsonl });
       } catch { failure ||= 'invalid_cli_jsonl'; }
     };
     child.stdout.on('data', chunk => {
       bytes += chunk.length;
       if (bytes > MAX_STDOUT) { cancel('output_too_large'); return; }
       const text = stdoutDecoder.write(chunk);
-      if (input.operation !== 'observe') { stdout += text; return; }
+      if (!jsonlOutput) { stdout += text; return; }
       const lines = (pending + text).split('\n');
       pending = lines.pop() ?? '';
       for (const line of lines) handleLine(line, '\n');
@@ -230,14 +243,14 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, providerSecret, 
     [exitCode, exitSignal] = await closed;
     clearTimeout(killTimer);
     signal.removeEventListener('abort', stop);
-    if (input.operation === 'observe') handleLine(pending + stdoutDecoder.end());
+    if (jsonlOutput) handleLine(pending + stdoutDecoder.end());
     else rawStdout = stdout = redact(stdout + stdoutDecoder.end(), secrets);
     stderr = redact(stderr + stderrDecoder.end(), secrets);
     if (errorBytes > MAX_STDERR) stderr += '\n[stderr 已截断]';
 
     if (diagnostic) {
       if (exitCode === 0 && diagnostic.output) stdout += redact(await diagnosticFile(diagnostic.output), secrets);
-    } else if (input.operation !== 'observe' && stdout.trim()) {
+    } else if (!jsonlOutput && stdout.trim()) {
       try { parsed = JSON.parse(stdout); } catch { failure ||= 'invalid_cli_stdout'; }
     }
     if (['query', 'execute'].includes(input.operation) && parsed?.chatId &&
@@ -249,6 +262,7 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, providerSecret, 
     for (const [, field, value] of stderr.matchAll(/\b(chatId|runId|awaitingId)="?([a-zA-Z0-9_-]{1,128})\b/gu)) {
       if (!identity[field]) identity[field] = value;
     }
+    if (queryOutput) parsed = queryOutput.result(exitCode, identity);
     if (input.operation === 'query' && exitCode === 0 && (!identity.chatId || !identity.runId || parsed?.chatId !== identity.chatId || typeof parsed?.content !== 'string')) failure ||= 'invalid_query_result';
     if (input.operation === 'execute' && exitCode === 0 && parsed?.status !== 'success') failure ||= 'invalid_execute_result';
     if (exitCode === 0 && ((input.operation === 'list' && !Array.isArray(parsed)) ||
@@ -282,6 +296,7 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, providerSecret, 
   }
   if (signal.aborted) failure = String(signal.reason || 'cancelled');
   return { type: 'result', ok: !failure, failure, identity, exitCode, exitSignal,
+    ...(failure === 'awaiting' && awaiting && { awaiting }),
     elapsedMs: Math.round(performance.now() - start), stderr, rawStdout: recordText(rawStdout),
     ...(parsed !== null ? { result: parsed } : stdout ? { stdout } : {}) };
 }

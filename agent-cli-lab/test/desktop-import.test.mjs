@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +15,8 @@ const desktop = process.env.CLI_LAB_DESKTOP;
 const cliDir = process.env.CLI_LAB_CLI_DIR;
 const id = 'webapp-673df94e2b8c1a05';
 const agent = 'lab-assistant';
+const executor = 'lab-executor';
+const longReply = '窗前的光静悄悄地落在地板上。'.repeat(38) + '\n\n正文末尾。';
 const file = (name, text, field) => ({ name, base64: Buffer.from(text).toString('base64'), field });
 
 async function removeFixture(root) {
@@ -60,10 +62,19 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
     const texts = request.messages.map(message => JSON.stringify(message.content ?? ''));
     const last = texts.at(-1);
     if (last.includes('Hold this Run')) { held?.(); return; }
+    if (last.includes('500 字测试（流式）')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const frame = (content, finish_reason) => 'data: ' + JSON.stringify({ choices: [{ delta: { content }, finish_reason }] }) + '\n\n';
+      res.write(frame(longReply.slice(0, 56), null));
+      const timer = setTimeout(() => res.end(frame(longReply.slice(56), 'stop') + 'data: [DONE]\n\n'), 2000);
+      res.once('close', () => clearTimeout(timer));
+      return;
+    }
     let answer = 'fixture answer';
     let call;
     if (last.includes('Remember')) answer = 'stored';
     if (last.includes('Recall')) answer = texts.slice(0, -1).some(text => text.includes('cli-lab-marker')) ? 'cli-lab-marker' : 'history missing';
+    if (last.includes('500 字测试')) answer = longReply;
     if (last.includes('Submit the fixture result')) {
       if (!last.includes('请用 result_submit')) assert.match(last, /@chat\/(before|after)\.txt/u);
       call = ['result_submit', { status: 'success', output: { ok: true } }];
@@ -90,7 +101,8 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
     await removeFixture(home);
   });
 
-  const archive = fileURLToPath(new URL('../build/agent-cli-lab.zip', import.meta.url));
+  const { version } = JSON.parse(await readFile(new URL('../webapp.json', import.meta.url), 'utf8'));
+  const archive = fileURLToPath(new URL('../build/agent-cli-lab-' + version + '.zip', import.meta.url));
   const install = file => installWebsiteAppArchiveFromPath(app, file, { webs, recordInstallation: false });
   if (process.env.CLI_LAB_PREVIOUS_ZIP) {
     assert.equal((await install(process.env.CLI_LAB_PREVIOUS_ZIP)).ok, true);
@@ -99,6 +111,9 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
     await mkdir(path.join(data,'platform-cli/registries/models'), { recursive: true });
     await writeFile(path.join(data,'platform-cli/registries/providers/lab-provider.yml'), 'key: lab-provider\nbaseUrl: https://api.openai.com\n');
     await writeFile(path.join(data,'platform-cli/registries/models/lab-default.yml'), 'key: lab-default\nprovider: lab-provider\nmodelId: gpt-4.1-mini\nprotocol: OPENAI\n');
+    await mkdir(path.join(data,'platform-cli/agents/lab-assistant'), { recursive: true });
+    await writeFile(path.join(data,'platform-cli/agents/lab-assistant/agent.yml'),
+      'key: lab-assistant\nname: Lab 助手\nmode: GENERAL\nmodelConfig:\n  modelKey: lab-default\ntoolConfig:\n  tools: [result_submit, ask_user_question]\n');
     await writeFile(path.join(data,'retained.txt'), 'preserve');
     assert.equal((await install(archive)).ok, true);
     assert.ok((await readdir(data)).includes('retained.txt'));
@@ -137,6 +152,7 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
   };
 
   const { origin, post, api, read, call } = await setup();
+  assert.deepEqual(await (await fetch(new URL('/api/info', origin))).json(), { version });
   const data = path.join(getDesktopWebappDataRoot(app, id), 'platform-cli');
   const seeded = await call({ operation: 'list' });
   assert.equal(seeded.ok, true, JSON.stringify(seeded));
@@ -156,7 +172,9 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
   assert.ok(listed.result.some(value => value.key === agent));
   const detail = await call({ operation: 'show', agentKey: agent });
   assert.equal(detail.ok, true, JSON.stringify(detail));
-  assert.equal(detail.result.canExecute, true);
+  assert.equal(detail.result.canExecute, false);
+  const executionAgent = await call({ operation: 'show', agentKey: executor });
+  assert.equal(executionAgent.result.canExecute, true);
   const query = { operation: 'query', agentKey: agent };
   const first = await call({ ...query, message: 'Remember cli-lab-marker', skills: [],
     files: [file('合同 初稿.txt', 'first'), file('合同 修订.txt', 'second')] });
@@ -167,7 +185,8 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
   assert.equal(first.invocation.argv[0], 'query');
   assert.ok(first.invocation.argv.includes('none'));
   assert.ok(first.invocation.argv.includes('<Lab 数据目录>'));
-  assert.deepEqual(JSON.parse(first.rawStdout), first.result);
+  assert.ok(first.invocation.argv.includes('jsonl'));
+  assert.match(first.rawStdout, /"type":"content\.(delta|snapshot)"/u);
   assert.match(JSON.stringify(modelRequests.at(-1)), /合同 初稿\.txt.*合同 修订\.txt/u);
   const next = await call({ ...query, message: 'Recall the marker', chatId: first.identity.chatId });
   assert.equal(next.ok, true, JSON.stringify(next));
@@ -176,6 +195,10 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
   assert.notEqual(first.identity.runId, next.identity.runId);
   assert.equal((await call({ ...query, message: 'foreign chat', chatId: randomUUID() })).status, 403);
   assert.equal((await call({ ...query, agentKey: 'other', message: 'foreign agent', chatId: first.identity.chatId })).status, 403);
+  const long = await call({ ...query, message: '500 字测试' });
+  assert.equal(long.ok, true, JSON.stringify(long));
+  assert.ok([...long.result.content].length > 500);
+  assert.equal(long.result.content, longReply);
 
   const observed = await call({ ...query, operation: 'observe', message: 'Observe' });
   assert.equal(observed.ok, true, JSON.stringify(observed));
@@ -186,7 +209,11 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
   assert.equal(awaiting.exitCode, 4, JSON.stringify(awaiting));
   assert.equal(awaiting.failure, 'awaiting');
   assert.ok(awaiting.identity.awaitingId);
-  const executed = await call({ operation: 'execute', agentKey: agent, message: 'Submit the fixture result. fixture-only',
+  assert.equal(awaiting.awaiting.awaitingId, awaiting.identity.awaitingId);
+  assert.equal(awaiting.awaiting.mode, 'question');
+  assert.equal(awaiting.awaiting.questions[0].question, 'Choose');
+  assert.equal(awaiting.awaiting.questions[0].options[0].label, 'A');
+  const executed = await call({ operation: 'execute', agentKey: executor, message: 'Submit the fixture result. fixture-only',
     input: { a: { $file: 'before' }, b: { $file: 'after' } },
     schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] },
     files: [file('before.txt', 'A', 'before'), file('after.txt', 'B', 'after')] });
@@ -216,7 +243,7 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
     'migrate-preview', 'migrate-apply', 'query-text', 'execute-output', 'query-fixture', 'execute-fixture', 'desktop-jwt'];
   const results = new Map();
   for (const item of diagnosticList.cases) {
-    const result = await call({ operation: 'diagnostic', caseId: item.id, agentKey: agent });
+    const result = await call({ operation: 'diagnostic', caseId: item.id, agentKey: item.id === 'execute-output' ? executor : agent });
     assert.ok(Number.isInteger(result.exitCode), JSON.stringify({ item, result }));
     assert.ok(!JSON.stringify(result).includes('fixture-only'), item.id);
     results.set(item.id, result);

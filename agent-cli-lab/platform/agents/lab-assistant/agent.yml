@@ -1,7 +1,7 @@
 key: lab-assistant
-name: Lab 助手
+name: Lab 对话智能体
 mode: GENERAL
 modelConfig:
   modelKey: lab-default
 toolConfig:
-  tools: [result_submit, ask_user_question]
+  tools: [ask_user_question]

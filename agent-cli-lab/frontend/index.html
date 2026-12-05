@@ -8,22 +8,27 @@
 </head>
 <body>
   <aside data-scroll>
-    <h1><span class="brand-mark" aria-hidden="true">›_</span>Agent CLI Lab</h1>
+    <h1>Agent CLI Lab</h1>
     <nav aria-label="工作台">
-      <a href="#chat" data-page="chat">对话</a>
-      <a href="#observe" data-page="observe">JSONL 观察</a>
-      <a href="#execute" data-page="execute">结构化执行</a>
+      <a href="#chat" data-page="chat">对话 <small>Query</small></a>
+      <a href="#execute" data-page="execute">执行 <small>Execute</small></a>
+      <a href="#observe" data-page="observe">事件 <small>JSONL</small></a>
       <a href="#tests" data-page="tests">CLI 测试</a>
       <a href="#provider" data-page="provider">模型配置</a>
       <button id="open-history" type="button" aria-haspopup="dialog">CLI 调用记录</button>
+      <button id="open-about" type="button" aria-haspopup="dialog"><span>关于</span><small id="nav-version"></small></button>
     </nav>
   </aside>
   <main>
     <header>
       <h2 id="heading">对话</h2>
       <div class="header-controls">
-        <label class="header-agent" for="agent">智能体</label>
-        <select id="agent"><option value="">正在加载…</option></select>
+        <label id="query-agent-picker" class="header-agent">Query 智能体
+          <select id="query-agent"><option value="">正在加载…</option></select>
+        </label>
+        <label id="execute-agent-picker" class="header-agent" hidden>Execute 智能体
+          <select id="execute-agent"><option value="">正在加载…</option></select>
+        </label>
         <button id="refresh" type="button" title="刷新智能体">刷新</button>
         <button id="theme-toggle" type="button"><span id="theme-icon" aria-hidden="true">☾</span> <span id="theme-label">黑夜</span></button>
       </div>
@@ -36,12 +41,10 @@
       </div>
       <form id="chat-form" data-scroll>
         <label>消息<textarea id="chat-message" rows="3" required maxlength="8000"></textarea></label>
-        <div class="row">
-          <label>附件<input id="chat-files" type="file" multiple></label>
-        </div>
-        <div id="chat-skills"></div>
-        <details class="advanced" data-options="chat"><summary>CLI 参数</summary></details>
-        <div class="row">
+        <div class="row composer-bar">
+          <div class="composer-tools" id="chat-options">
+            <label class="attachment-button"><span>附件</span><small id="chat-file-count" hidden></small><input id="chat-files" type="file" multiple></label>
+          </div>
           <button id="chat-send" class="primary">发送</button>
           <button id="new-chat" type="button">新建对话</button>
           <button type="button" data-cancel disabled>取消调用</button>
@@ -50,18 +53,20 @@
     </section>
     <section data-view="observe" hidden>
       <div class="toolbar">
-        <button id="observe-send" class="primary" form="observe-form">启动并观察新 Query</button>
+        <button id="observe-send" class="primary" form="observe-form">运行新 Query</button>
         <button type="button" data-cancel disabled>取消调用</button>
       </div>
+      <p class="view-hint">以 <code>query --format jsonl</code> 启动一次新对话，每行显示一个原始事件，例如正文片段、工具调用或运行结束。</p>
       <div class="work-layout">
         <form id="observe-form" class="work-form" data-scroll>
           <label>消息<textarea id="observe-message" rows="3" required maxlength="8000"></textarea></label>
-          <label>附件<input id="observe-files" type="file" multiple></label>
-          <div id="observe-skills"></div>
-          <details class="advanced" data-options="observe"><summary>CLI 参数</summary></details>
+          <div class="composer-tools" id="observe-options">
+            <label class="attachment-button"><span>附件</span><small id="observe-file-count" hidden></small><input id="observe-files" type="file" multiple></label>
+          </div>
         </form>
         <div id="event-panel" class="work-output" data-scroll tabindex="0" role="region" aria-labelledby="event-title">
           <h3 id="event-title" class="panel-heading">JSONL 事件</h3>
+          <div id="observe-awaiting" hidden></div>
           <pre id="events" role="log">等待启动</pre>
         </div>
       </div>
@@ -72,26 +77,26 @@
         <button id="execute-send" class="primary" form="execute-form">执行任务</button>
         <button type="button" data-cancel disabled>取消调用</button>
       </div>
-      <p id="execute-capability" class="result-status" hidden>当前智能体不支持结构化执行。请从页头选择支持 result_submit 的智能体。</p>
+      <p id="execute-capability" class="result-status" hidden>暂无支持 result_submit 的执行智能体。</p>
       <div class="work-layout">
         <form id="execute-form" class="work-form" data-scroll>
           <label><code>--message</code><textarea id="execute-message" rows="3" required maxlength="8000"></textarea></label>
           <label><span>Input JSON <code>--input-file</code></span><textarea id="execute-input" class="json-field" rows="6" spellcheck="false" required></textarea></label>
           <label><span>Output JSON Schema <code>--output-schema</code></span><textarea id="execute-schema" class="json-field" rows="9" spellcheck="false" required></textarea></label>
-          <details>
-            <summary>命名文件</summary>
-            <label>附件<input id="execute-files" type="file" multiple></label>
+          <div class="composer-tools" id="execute-options">
+            <label class="attachment-button"><span>附件</span><small id="execute-file-count" hidden></small><input id="execute-files" type="file" multiple></label>
+          </div>
+          <div id="execute-file-details" hidden>
             <div id="file-fields"></div>
             <p>在 Input JSON 中用 <code>{"$file":"名称"}</code> 引用文件。最多 8 个附件，总计 10 MiB。</p>
-          </details>
-          <div id="execute-skills"></div>
-          <details class="advanced" data-options="execute"><summary>CLI 参数</summary></details>
+          </div>
         </form>
         <div id="execute-panel" class="work-output" data-scroll tabindex="0" role="region" aria-labelledby="execute-title">
           <div class="panel-heading result-heading">
             <h3 id="execute-title">执行结果</h3>
             <button id="execute-history" type="button" aria-haspopup="dialog">执行记录</button>
           </div>
+          <div id="execute-awaiting" hidden></div>
           <pre id="execute-output" aria-live="polite">等待执行</pre>
         </div>
       </div>
@@ -137,6 +142,16 @@
       <details><summary>CLI 运行目录</summary><pre id="runtime-directory"></pre></details>
     </section>
   </main>
+  <dialog id="about-dialog" class="composer-dialog" aria-labelledby="about-title">
+    <div class="composer-dialog-header">
+      <h2 id="about-title">关于 Agent CLI Lab</h2>
+      <form method="dialog"><button autofocus>关闭</button></form>
+    </div>
+    <div class="composer-dialog-body">
+      <dl class="about-facts"><dt>应用版本</dt><dd id="about-version">—</dd></dl>
+      <p>通过 Desktop 提供的 Agent Platform CLI 运行对话、结构化任务和命令测试。</p>
+    </div>
+  </dialog>
   <dialog id="call-history" aria-labelledby="history-title">
     <div class="history-heading">
       <h2 id="history-title">CLI 调用记录</h2>
@@ -144,7 +159,7 @@
         <option value="">全部</option>
         <option value="query">对话</option>
         <option value="execute">结构化执行</option>
-        <option value="observe">JSONL 观察</option>
+        <option value="observe">事件 JSONL</option>
         <option value="tests">CLI 测试</option>
         <option value="catalog">智能体目录</option>
         <option value="provider">模型配置</option>

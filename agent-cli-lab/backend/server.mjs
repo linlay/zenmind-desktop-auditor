@@ -1,7 +1,7 @@
 import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { runCli, validate } from './runner.mjs';
 import { diagnostics } from './cases.mjs';
@@ -34,12 +34,13 @@ async function readBody(req, limit) {
   return JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
 }
 
-export function createLabServer({ env, tmpRoot, runtimeDir }) {
+export function createLabServer({ env, tmpRoot, runtimeDir, version }) {
   const jobs = new Map();
   const chats = new Map();
   let stopping = false, providerBusy = false;
   const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/api/health') return json(res, 200, { ok: true });
+    if (req.method === 'GET' && req.url === '/api/info') return json(res, 200, { version });
     if (req.method !== 'POST' || !['/api/cli/run', '/api/cli/cancel', '/api/cli/cases', '/api/provider/read', '/api/provider/save'].includes(req.url)) return json(res, 404, { failure: 'not_found' });
     if (!sameOrigin(req)) return json(res, 403, { failure: 'origin_forbidden' });
     if (req.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
@@ -128,9 +129,11 @@ if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === imp
   // The host owns the single backend instance and clears its old children before relaunch.
   await rm(tmpRoot, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
   await mkdir(tmpRoot, { recursive: true, mode: 0o700 });
-  const packageRoot = path.dirname(process.env.WEBAPP_MANIFEST_PATH || path.resolve(path.dirname(process.argv[1]), '../webapp.json'));
+  const manifestPath = process.env.WEBAPP_MANIFEST_PATH || path.resolve(path.dirname(process.argv[1]), '../webapp.json');
+  const packageRoot = path.dirname(manifestPath);
+  const { version } = JSON.parse(await readFile(manifestPath, 'utf8'));
   await initializePlatform(path.join(packageRoot, 'platform'), runtimeDir);
-  const { server, stop } = createLabServer({ env: process.env, tmpRoot, runtimeDir });
+  const { server, stop } = createLabServer({ env: process.env, tmpRoot, runtimeDir, version });
   server.listen(Number(process.env.PORT), '127.0.0.1');
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.once(signal, () => { void stop().finally(() => rm(tmpRoot, { recursive: true, force: true })); });

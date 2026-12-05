@@ -66,7 +66,7 @@ for (const action of ['query', 'execute']) {
     try {
       await saveProvider(isolated, { baseUrl: 'http://127.0.0.1:' + service.port,
         protocol: 'OPENAI', modelId: 'local-fixture', apiKey: 'lab-fixture' });
-      const args = [action, '--runtime-dir', isolated, '--agent', 'lab-assistant', '--format', 'json', '--timeout', '15s'];
+      const args = [action, '--runtime-dir', isolated, '--agent', action === 'execute' ? 'lab-executor' : 'lab-assistant', '--format', 'json', '--timeout', '15s'];
       if (action === 'execute') {
         const schema = path.join(directory, 'schema.json');
         await writeFile(schema, '{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}');

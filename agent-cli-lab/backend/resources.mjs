@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import yaml from 'js-yaml';
 
 const providerFile = 'registries/providers/lab-provider.yml';
@@ -72,6 +73,12 @@ async function replacePair(directory, provider, model, previousModel) {
 
 export async function initializePlatform(source, directory) {
   await seedPlatform(source, directory);
+  const queryAgentFile = 'agents/lab-assistant/agent.yml';
+  const originalAgent = { key: 'lab-assistant', name: 'Lab 助手', mode: 'GENERAL',
+    modelConfig: { modelKey: 'lab-default' }, toolConfig: { tools: ['result_submit', 'ask_user_question'] } };
+  if (isDeepStrictEqual(await readManaged(directory, queryAgentFile), originalAgent)) {
+    await replace(path.join(directory, queryAgentFile), await readManaged(source, queryAgentFile));
+  }
   const current = await readManaged(directory, providerFile);
   const currentModel = await readManaged(directory, modelFile);
   // Upgrade only the unconfigured OpenAI sample shipped before this preset.

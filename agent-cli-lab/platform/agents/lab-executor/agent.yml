@@ -1,0 +1,7 @@
+key: lab-executor
+name: Lab 执行智能体
+mode: GENERAL
+modelConfig:
+  modelKey: lab-default
+toolConfig:
+  tools: [result_submit]

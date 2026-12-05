@@ -39,7 +39,7 @@ try {
   const bytes = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', platform: 'DOS' });
   const reopened = await JSZip.loadAsync(bytes, { checkCRC32: true });
   validateWebappArchiveLayout(Object.keys(reopened.files), /^webapp-[a-f0-9]{16}$/u);
-  const target = path.join(build, 'agent-cli-lab.zip');
+  const target = path.join(build, `agent-cli-lab-${manifest.version}.zip`);
   const ready = path.join(staging, 'agent-cli-lab.zip');
   await writeFile(ready, bytes);
   if (process.platform === 'win32') await rm(target, { force: true });
