@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CLI Bridge Auditor</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./main.mjs"></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div>
+        <h1>CLI Bridge Auditor</h1>
+        <p>检查 Desktop Bridge 连接器目录、CLI 启动情况和上游查询结果。</p>
+      </div>
+      <button id="refresh" type="button">刷新目录</button>
+    </header>
+    <div class="metrics" aria-label="目录统计">
+      <div><span>目录连接器</span><strong id="total">—</strong></div>
+      <div><span>声明 CLI</span><strong id="cli-count">—</strong></div>
+      <div><span>验证 CLI 版本</span><strong id="version-count">—</strong></div>
+      <div><span>上游取数成功</span><strong id="upstream-count">—</strong></div>
+    </div>
+    <section aria-labelledby="directory-title">
+      <div class="section-header">
+        <h2 id="directory-title">Bridge 连接器</h2>
+        <span id="catalog-time"></span>
+      </div>
+      <p id="status" role="status">正在连接 Desktop 托管后端…</p>
+      <div id="rows" class="rows"></div>
+    </section>
+    <details class="scope">
+      <summary>目录与探测范围</summary>
+      <p><code>connector.list</code> 读取 Platform 的共享使用目录。预设、Agent 私有连接器及使用目录之外的条目不在此范围。每项 adapter 来自 <code>connector.describe</code>，声明 CLI 仅表示包提供该 adapter。界面只列出声明 CLI 的连接器，描述失败的条目保留以便排查。</p>
+      <p>点击探测后，先核验 CLI 版本，再使用宿主已配置的认证执行一次固定的只读查询。记录保留在当前应用运行期间。页面只显示经过校验的版本、诊断、业务结果摘要，以及每项最多 8 个校验过的字段值。</p>
+    </details>
+  </main>
+</body>
+</html>

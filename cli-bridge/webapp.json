@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 2,
+  "id": "webapp-b7d218d3690be942",
+  "key": "cli-bridge-auditor",
+  "label": "CLI Bridge Auditor",
+  "version": "0.1.0",
+  "hosting": "desktop",
+  "target": "any",
+  "frontend": {
+    "root": "frontend",
+    "index": "index.html",
+    "routeConfig": { "backendPrefixes": ["/api"] }
+  },
+  "backend": {
+    "command": { "type": "electron-node", "entry": "backend/server.mjs" },
+    "health": { "type": "http", "path": "/api/health", "startupTimeoutMs": 10000 },
+    "shutdownTimeoutMs": 3000
+  }
+}
