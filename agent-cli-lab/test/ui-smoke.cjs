@@ -160,6 +160,16 @@ async function smoke() {
   assert.match(await inspect("document.querySelector('.hitl-card li').textContent"), /^A/u);
   assert.match(await inspect("document.querySelector('.hitl-card').textContent"), /退出码 4/u);
   if (media !== '-') await writeFile(media + '-hitl.png', (await window.webContents.capturePage()).toPNG());
-  console.log('Electron agent selectors, About, composer toolbar, streaming and HITL checks passed.');
+  await inspect("location.hash='tests'");
+  await check("!!document.querySelector('[data-test-run=query-sse]')");
+  for (const action of ['query', 'execute']) {
+    await inspect(`document.querySelector('[data-test-run=${action}-sse]').click()`);
+    await check(`document.querySelector('#exit-${action}-sse').textContent === '0' &&
+      document.querySelector('#test-status').textContent.includes('SSE 验证通过')`);
+    const output = await inspect("document.querySelector('#test-stdout').textContent");
+    assert.match(output, /event: message[\s\S]*"type":"content\.delta"[\s\S]*data: \[DONE\]/u);
+    if (action === 'execute') assert.match(output, /event: execute\.result/u);
+  }
+  console.log('Electron agent selectors, About, composer toolbar, streaming, SSE diagnostics and HITL checks passed.');
 }
 smoke().then(() => app.exit(0), error => { console.error(error); app.exit(1); });

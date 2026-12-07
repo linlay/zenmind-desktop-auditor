@@ -26,4 +26,6 @@ npm run build -- --desktop-repo ../../zenmind-desktop
 
 CLI 测试页的命令列表与输出各占满可用高度并独立滚动。对话记录、JSONL 事件和结构化执行结果在各自的区域滚动。页头可以切换米黄纸面与暖炭灰纸面。测试运行真实子进程，逐项展示 stdout、stderr 和退出码。批量运行覆盖目录、版本、帮助、remote/profile 的本地夹具、WebApp 打包、健康、JWT 校验、频道、连接器、恢复、迁移、资源同步和内置清单。管理类用例在临时目录使用夹具。部分用例有意测试未满足前置条件时的返回。文本 Query 和纯 JSON Execute 可单独运行并使用当前 Provider。Query 和 Execute 各有一个本机测试 Provider 用例，可以在没有模型账号时验证独立 CLI 的真实返回；模型回复由测试夹具提供。
 
+「CLI 测试」中的 `query --stream` 和 `execute --stream` 会使用隔离的本机 Provider，运行时在 stdout 区逐帧显示 CLI 的原始 SSE。测试模型先发一段正文，收到 CLI 已输出正文增量的信号后才结束。用例检查 Run 完成与 `[DONE]`，Execute 还检查完成后的 `execute.result` 交卷。两项都纳入批量检查，无需配置模型账号。
+
 设置 `CLI_LAB_DESKTOP` 和 `CLI_LAB_CLI_DIR` 为 Desktop 源码目录及测试 CLI 所在目录。Desktop 需已有 `dist-electron`，Lab 需先生成 ZIP。运行 `npm test` 会从真实 ZIP 导入，为隔离测试的后端提供 PATH，并使用本机模型夹具验证运行结果。

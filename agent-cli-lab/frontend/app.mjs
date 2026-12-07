@@ -14,6 +14,7 @@ const messages = {
   invalid_provider: '请检查 Provider 地址、协议、模型 ID 和 API Key。',
   invalid_cli_options: '请检查超时、请求 ID、模型和引用。',
   cli_failed: 'CLI 返回失败，查看 stderr。',
+  invalid_cli_sse: 'SSE 验证失败。',
   cli_not_found: 'Desktop 提供的后端 PATH 中没有 agent-platform。请检查 Desktop 的 Platform CLI 接入。',
   cli_unavailable: '无法从后端 PATH 启动 Agent Platform CLI，请检查 Desktop 的 Platform 安装。',
   platform_unsupported: 'Agent CLI Lab 仅支持 macOS 和 Windows Desktop。',
@@ -92,7 +93,7 @@ function followOutput(panel, update) {
 }
 
 const commands = { list: 'catalog agent list', show: 'catalog agent show', query: 'query --format jsonl', observe: 'query --format jsonl', execute: 'execute' };
-async function call(input, { id = crypto.randomUUID(), source, title, onEvent, onContent } = {}) {
+async function call(input, { id = crypto.randomUUID(), source, title, onEvent, onContent, onStdout } = {}) {
   const { operation, agentKey } = input;
   const origin = source ?? ({ list: 'catalog', show: 'catalog', diagnostic: 'tests' })[operation] ?? operation;
   const command = title ?? commands[operation] ?? input.caseId;
@@ -112,6 +113,7 @@ async function call(input, { id = crypto.randomUUID(), source, title, onEvent, o
         if (!line) continue;
         const value = JSON.parse(line);
         if (value.type === 'event') onEvent?.(value.jsonl);
+        if (value.type === 'stdout') onStdout?.(value.text);
         if (value.type === 'query-content') onContent?.(value);
         if (value.type === 'start') updateCall(entry, { invocation: value.invocation, identity: value.identity });
         if (value.type === 'result') final = value;
@@ -462,10 +464,11 @@ async function loadTests() {
 }
 function showTestResult(item, result) {
   $('test-title').textContent = item.command;
-  $('test-stdout').textContent = result?.stdout || '—';
+  $('test-stdout').textContent = (result?.stdout ?? result?.rawStdout) || '—';
   $('test-stderr').textContent = result?.stderr || '—';
   $('test-stderr').parentElement.scrollTop = 0;
-  $('test-status').textContent = result ? `退出码 ${result.exitCode ?? '—'} · ${result.elapsedMs} ms · ${result.ok ? '已完成' : describe(result.failure)}` :
+  const outcome = result?.ok ? (result.sseCheck ? 'SSE 验证通过' : '已完成') : describe(result?.failure);
+  $('test-status').textContent = result ? `退出码 ${result.exitCode ?? '—'} · ${result.elapsedMs} ms · ${outcome}${result.sseCheck ? ' · ' + result.sseCheck.message : ''}` :
     '该命令尚未运行。';
 }
 async function runTests(items) {
@@ -480,11 +483,13 @@ async function runTests(items) {
       job.started = true;
       $('test-title').textContent = item.command;
       $('test-status').textContent = `运行中（${i + 1}/${items.length}）`;
-      $('test-stdout').textContent = '—';
+      $('test-stdout').replaceChildren();
       $('test-stderr').textContent = '—';
       try {
         const result = await call({ operation: 'diagnostic', caseId: item.id, agentKey: agentSelections[item.id === 'execute-output' ? 'execute' : 'query'] || undefined },
-          { id: job.id, title: item.command });
+          { id: job.id, title: item.command, onStdout: text => {
+            followOutput($('test-stdout').parentElement, () => $('test-stdout').append(text));
+          } });
         testResults.set(item.id, result);
         $('exit-' + item.id).textContent = result.exitCode ?? '—';
         showTestResult(item, result);

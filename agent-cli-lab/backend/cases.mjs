@@ -6,6 +6,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { saveProvider, seedPlatform } from './resources.mjs';
+import { checkSSE, firstChunk, lastChunk } from './sse-check.mjs';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
@@ -45,35 +46,57 @@ async function fixtureServer(handler) {
   return { port: server.address().port, cleanup() { server.closeAllConnections(); server.close(); } };
 }
 
-for (const action of ['query', 'execute']) {
-  add(action + '-fixture', action + ' 使用测试 Provider', '本机夹具', async ({ directory }) => {
+function modelFrame(delta, finishReason) {
+  return 'data: ' + JSON.stringify({ choices: [{ delta, finish_reason: finishReason }] }) + '\n\n';
+}
+
+function prepareModelFixture(action, streaming) {
+  return async ({ directory }) => {
     const isolated = path.join(directory, 'runtime');
     const source = fileURLToPath(new URL('../platform', import.meta.url));
     await seedPlatform(source, isolated);
+    let sendTail;
+    const sse = streaming ? checkSSE(action, () => {
+      if (!sendTail) return false;
+      sendTail();
+      return true;
+    }) : null;
     const service = await fixtureServer(async (req, res) => {
       try {
         const request = await new Response(req).json();
         const submitted = request.messages?.some(message => message.role === 'tool');
-        const sendTool = action === 'execute' && !submitted;
-        const delta = sendTool ? { tool_calls: [{ index: 0, id: 'lab-fixture-submit', type: 'function',
-          function: { name: 'result_submit', arguments: '{"status":"success","output":{"ok":true}}' } }] } :
-          { content: 'Lab fixture OK' };
-        const frame = { choices: [{ delta, finish_reason: sendTool ? 'tool_calls' : 'stop' }] };
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-        res.end('data: ' + JSON.stringify(frame) + '\n\ndata: [DONE]\n\n');
-      } catch { res.writeHead(400).end(); }
+        if (action === 'execute' && !submitted) {
+          const delta = { tool_calls: [{ index: 0, id: 'lab-fixture-submit', type: 'function',
+            function: { name: 'result_submit', arguments: '{"status":"success","output":{"ok":true}}' } }] };
+          res.end(modelFrame(delta, 'tool_calls') + 'data: [DONE]\n\n');
+        } else if (streaming) {
+          sendTail = () => {
+            sendTail = undefined;
+            res.end(modelFrame({ content: lastChunk }, 'stop') + 'data: [DONE]\n\n');
+          };
+          res.once('close', () => { sendTail = undefined; });
+          res.write(modelFrame({ content: firstChunk }, null));
+        } else {
+          res.end(modelFrame({ content: 'Lab fixture OK' }, 'stop') + 'data: [DONE]\n\n');
+        }
+      } catch {
+        if (!res.headersSent) res.writeHead(400);
+        res.end();
+      }
     });
     try {
       await saveProvider(isolated, { baseUrl: 'http://127.0.0.1:' + service.port,
         protocol: 'OPENAI', modelId: 'local-fixture', apiKey: 'lab-fixture' });
-      const args = [action, '--runtime-dir', isolated, '--agent', action === 'execute' ? 'lab-executor' : 'lab-assistant', '--format', 'json', '--timeout', '15s'];
+      const args = [action, '--runtime-dir', isolated, '--agent', action === 'execute' ? 'lab-executor' : 'lab-assistant',
+        ...(streaming ? ['--stream'] : ['--format', 'json']), '--timeout', '15s'];
       if (action === 'execute') {
         const schema = path.join(directory, 'schema.json');
         await writeFile(schema, '{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}');
         args.push('--output-schema', schema);
       }
       args.push('--message', 'Run the local CLI fixture.');
-      return { args, async cleanup() {
+      return { args, sse, async cleanup() {
         service.cleanup();
         // Runtime projections are read-only. The fixture owns this temporary tree.
         for (const entry of await readdir(isolated, { recursive: true, withFileTypes: true })) {
@@ -81,7 +104,12 @@ for (const action of ['query', 'execute']) {
         }
       } };
     } catch (error) { service.cleanup(); throw error; }
-  });
+  };
+}
+
+for (const action of ['query', 'execute']) {
+  add(action + '-fixture', action + ' 使用测试 Provider', '本机夹具', prepareModelFixture(action, false));
+  add(action + '-sse', action + ' --stream', '本机 SSE', prepareModelFixture(action, true));
 }
 add('health', 'healthcheck', '本机夹具', async () => {
   const service = await fixtureServer((req, res) => res.writeHead(req.url === '/healthz' ? 200 : 404).end());

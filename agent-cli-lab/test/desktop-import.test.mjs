@@ -29,7 +29,7 @@ async function removeFixture(root) {
 
 test('imports the ZIP and runs the real CLI with only a local model fixture', {
   skip: (!desktop || !cliDir) && 'Set CLI_LAB_DESKTOP and CLI_LAB_CLI_DIR to run native integration.',
-  timeout: 50_000
+  timeout: 70_000
 }, async t => {
   const require = createRequire(path.join(desktop, 'package.json'));
   const load = module => require(path.join(desktop, 'dist-electron/main/modules', module));
@@ -142,7 +142,8 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
     const read = async response => {
       const lines = (await response.text()).trim().split('\n').map(line => JSON.parse(line));
       return { ...lines.at(-1), status: response.status, invocation: lines.find(line => line.type === 'start')?.invocation,
-        events: lines.filter(line => line.type === 'event').map(line => JSON.parse(line.jsonl)) };
+        events: lines.filter(line => line.type === 'event').map(line => JSON.parse(line.jsonl)),
+        liveStdout: lines.slice(0, -1).filter(line => line.type === 'stdout').map(line => line.text).join('') };
     };
     const api = (route, args = {}) => fetch(new URL(route, origin), {
       method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', 'X-Agent-CLI-Lab': '1' },
@@ -240,7 +241,7 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
   assert.ok(diagnosticList.cases.length >= 30);
   const successes = ['version', 'help', 'query-help', 'execute-help', 'catalog-help', 'model-list', 'skill-list', 'connector-list',
     'agent-list', 'agent-show', 'health', 'catalog-remote', 'catalog-profile', 'webapp-check', 'webapp-pack', 'webapp-unpack', 'deploy-tools',
-    'migrate-preview', 'migrate-apply', 'query-text', 'execute-output', 'query-fixture', 'execute-fixture', 'desktop-jwt'];
+    'migrate-preview', 'migrate-apply', 'query-text', 'execute-output', 'query-fixture', 'execute-fixture', 'query-sse', 'execute-sse', 'desktop-jwt'];
   const results = new Map();
   for (const item of diagnosticList.cases) {
     const result = await call({ operation: 'diagnostic', caseId: item.id, agentKey: item.id === 'execute-output' ? executor : agent });
@@ -254,10 +255,20 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
   assert.match(results.get('version').stdout, /\d+\.\d+\.\d+/u);
   assert.equal(JSON.parse(results.get('query-fixture').stdout).content, 'Lab fixture OK');
   assert.deepEqual(JSON.parse(results.get('execute-fixture').stdout).output, { ok: true });
+  for (const key of ['query-sse', 'execute-sse']) {
+    const { sseCheck, invocation, rawStdout, liveStdout } = results.get(key);
+    assert.ok(invocation.argv.includes('--stream'));
+    assert.equal(sseCheck.ok, true, JSON.stringify(sseCheck));
+    assert.equal(liveStdout, rawStdout);
+    assert.match(liveStdout, /"type":"content\.delta".*"delta":"Lab SSE first chunk"/u);
+    assert.match(liveStdout, /"type":"run\.complete"/u);
+    assert.match(liveStdout, /data: \[DONE\]\n\n$/u);
+    if (key === 'execute-sse') assert.match(liveStdout, /event: execute\.result\ndata: .*"output":\{"ok":true\}/u);
+  }
   if (process.env.CLI_LAB_ELECTRON) {
     const browser = fileURLToPath(new URL('./ui-smoke.cjs', import.meta.url));
     await promisify(execFile)(process.env.CLI_LAB_ELECTRON, [browser, origin, process.env.CLI_LAB_UI_CAPTURE || '-'], {
-      timeout: 22_000, env: { ...process.env, ELECTRON_RUN_AS_NODE: '', CLI_LAB_BROWSER_PROFILE: path.join(home, 'ui-profile') }, windowsHide: true
+      timeout: 30_000, env: { ...process.env, ELECTRON_RUN_AS_NODE: '', CLI_LAB_BROWSER_PROFILE: path.join(home, 'ui-profile') }, windowsHide: true
     });
   }
   assert.equal((await runtime.stop(app, id)).ok, true);

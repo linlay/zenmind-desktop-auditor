@@ -151,7 +151,7 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, providerSecret, 
   const queryOutput = input.operation === 'query' ? collectQueryOutput() : null;
   const jsonlOutput = Boolean(queryOutput || input.operation === 'observe');
   let parsed = null;
-  let awaiting;
+  let awaiting, sseCheck;
   const secrets = [runtimeDir, providerSecret];
   try {
     program = cliProgram();
@@ -197,10 +197,20 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, providerSecret, 
         killTimer.unref();
       }
     };
-    const handleLine = (line, ending = '') => {
+    const captureLine = (line, ending = '') => {
       const jsonl = redact(line, secrets);
       if (rawStdout.length <= RECORD_LIMIT) {
         rawStdout += (jsonl + ending).slice(0, RECORD_LIMIT + 1 - rawStdout.length);
+      }
+      return jsonl;
+    };
+    const sse = diagnostic?.sse;
+    const handleLine = (line, ending = '\n') => {
+      const jsonl = captureLine(line, ending);
+      if (sse) {
+        sse.line(line);
+        if (rawStdout.length <= RECORD_LIMIT) emit({ type: 'stdout', text: jsonl + '\n' });
+        return;
       }
       if (!jsonl.trim()) return;
       try {
@@ -225,10 +235,10 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, providerSecret, 
       bytes += chunk.length;
       if (bytes > MAX_STDOUT) { cancel('output_too_large'); return; }
       const text = stdoutDecoder.write(chunk);
-      if (!jsonlOutput) { stdout += text; return; }
+      if (!jsonlOutput && !sse) { stdout += text; return; }
       const lines = (pending + text).split('\n');
       pending = lines.pop() ?? '';
-      for (const line of lines) handleLine(line, '\n');
+      for (const line of lines) handleLine(line);
     });
     child.stderr.on('data', chunk => {
       if (errorBytes < MAX_STDERR) stderr += stderrDecoder.write(chunk.subarray(0, MAX_STDERR - errorBytes));
@@ -243,8 +253,15 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, providerSecret, 
     [exitCode, exitSignal] = await closed;
     clearTimeout(killTimer);
     signal.removeEventListener('abort', stop);
-    if (jsonlOutput) handleLine(pending + stdoutDecoder.end());
-    else rawStdout = stdout = redact(stdout + stdoutDecoder.end(), secrets);
+    const tail = pending + stdoutDecoder.end();
+    if (sse) {
+      captureLine(tail);
+      const problem = sse.finish(tail);
+      sseCheck = { ok: !problem && exitCode === 0, message: problem || '已在模型结束前收到正文增量，结束帧完整。' };
+      if (problem && exitCode === 0) failure ||= 'invalid_cli_sse';
+    } else if (jsonlOutput) {
+      if (tail) handleLine(tail, '');
+    } else rawStdout = stdout = redact(stdout + tail, secrets);
     stderr = redact(stderr + stderrDecoder.end(), secrets);
     if (errorBytes > MAX_STDERR) stderr += '\n[stderr 已截断]';
 
@@ -296,6 +313,7 @@ export async function runCli(input, { env, tmpRoot, runtimeDir, providerSecret, 
   }
   if (signal.aborted) failure = String(signal.reason || 'cancelled');
   return { type: 'result', ok: !failure, failure, identity, exitCode, exitSignal,
+    ...(sseCheck && { sseCheck }),
     ...(failure === 'awaiting' && awaiting && { awaiting }),
     elapsedMs: Math.round(performance.now() - start), stderr, rawStdout: recordText(rawStdout),
     ...(parsed !== null ? { result: parsed } : stdout ? { stdout } : {}) };
