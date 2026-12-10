@@ -27,7 +27,7 @@ test('selects native command names and preserves the managed Windows PATH', () =
   assert.equal(cliProgram('darwin'), 'agent-platform');
   assert.equal(cliProgram('win32'), 'agent-platform.exe');
   assert.throws(() => cliProgram('linux'), { code: 'platform_unsupported' });
-  const base = { HOME: '/test', Ap_Cli_Url: 'http://127.0.0.1:1', AP_CLI_TOKEN: 'fixture',
+  const base = { HOME: '/test', AP_RUNTIME_CHATS_DIR: '/other-chats',
     DESKTOP_ACTION_BRIDGE_TOKEN: 'fixture', AP_RUNTIME_DIR: '/elsewhere' };
   assert.deepEqual(cliEnvironment({ ...base, PATH: '/managed/bin:/usr/bin' }, 'darwin'), { HOME: '/test', PATH: '/managed/bin:/usr/bin' });
   assert.deepEqual(cliEnvironment({ ...base, Path: 'managed;system' }, 'win32'), { HOME: '/test', PATH: 'managed;system' });

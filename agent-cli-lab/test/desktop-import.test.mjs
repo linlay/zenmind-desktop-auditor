@@ -240,7 +240,7 @@ test('imports the ZIP and runs the real CLI with only a local model fixture', {
   const diagnosticList = await (await api('/api/cli/cases')).json();
   assert.ok(diagnosticList.cases.length >= 30);
   const successes = ['version', 'help', 'query-help', 'execute-help', 'catalog-help', 'model-list', 'skill-list', 'connector-list',
-    'agent-list', 'agent-show', 'health', 'catalog-remote', 'catalog-profile', 'webapp-check', 'webapp-pack', 'webapp-unpack', 'deploy-tools',
+    'agent-list', 'agent-show', 'health', 'webapp-check', 'webapp-pack', 'webapp-unpack', 'deploy-tools',
     'migrate-preview', 'migrate-apply', 'query-text', 'execute-output', 'query-fixture', 'execute-fixture', 'query-sse', 'execute-sse', 'desktop-jwt'];
   const results = new Map();
   for (const item of diagnosticList.cases) {

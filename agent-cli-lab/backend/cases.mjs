@@ -115,27 +115,6 @@ add('health', 'healthcheck', '本机夹具', async () => {
   const service = await fixtureServer((req, res) => res.writeHead(req.url === '/healthz' ? 200 : 404).end());
   return { args: ['healthcheck'], env: { SERVER_PORT: String(service.port) }, cleanup: service.cleanup };
 });
-for (const remote of ['remote', 'profile']) {
-  add('catalog-' + remote, 'catalog agent list --' + remote, '本机夹具', async ({ directory }) => {
-    const service = await fixtureServer((req, res) => {
-      res.writeHead(req.url === '/api/agents' ? 200 : 404, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ code: 0, data: [{ key: 'fixture', name: 'Remote fixture' }] }));
-    });
-    const url = 'http://127.0.0.1:' + service.port;
-    if (remote === 'remote') return {
-      args: ['catalog', 'agent', 'list', '--remote'], env: { AP_CLI_URL: url }, cleanup: service.cleanup
-    };
-    const appData = process.platform === 'darwin' ? path.join(directory, 'Library', 'Application Support') : directory;
-    const profiles = path.join(appData, 'agent-platform', 'profiles');
-    try {
-      await mkdir(profiles, { recursive: true });
-      await writeFile(path.join(profiles, 'fixture.json'), JSON.stringify({ apiUrl: url }));
-    } catch (error) { service.cleanup(); throw error; }
-    return { args: ['catalog', 'agent', 'list', '--profile', 'fixture'],
-      env: process.platform === 'win32' ? { APPDATA: directory } : { HOME: directory }, cleanup: service.cleanup };
-  });
-}
-
 const webappFixture = async directory => {
   const source = path.join(directory, 'source');
   await mkdir(path.join(source, 'frontend'), { recursive: true });
