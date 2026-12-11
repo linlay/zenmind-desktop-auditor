@@ -1,6 +1,6 @@
 {
   "name": "cutej-model-chain-auditor",
-  "version": "0.1.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Independent auditor for validating every Agent Platform model chain",
@@ -8,9 +8,10 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "start": "node src/server.mjs",
-    "dev": "node src/server.mjs",
-    "test": "node --test test/*.test.mjs",
-    "audit:cli": "node src/cli.mjs"
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/dev.mjs",
+    "start": "node backend/server.mjs",
+    "test": "node scripts/test.mjs",
+    "audit:cli": "node backend/cli.mjs"
   }
 }

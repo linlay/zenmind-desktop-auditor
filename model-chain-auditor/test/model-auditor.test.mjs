@@ -14,7 +14,7 @@ import {
   renderMarkdown,
   runFullAudit,
   summarize
-} from "../src/model-auditor.mjs";
+} from "../backend/model-auditor.mjs";
 
 function response(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -426,11 +426,11 @@ test("summarizes results without manual model selection", () => {
     canceled: 1
   });
   const html = fs.readFileSync(
-    path.join(process.cwd(), "src", "public", "index.html"),
+    path.join(process.cwd(), "frontend", "index.html"),
     "utf8"
   );
   const styles = fs.readFileSync(
-    path.join(process.cwd(), "src", "public", "styles.css"),
+    path.join(process.cwd(), "frontend", "styles.css"),
     "utf8"
   );
   assert.match(html, /开始审计/u);

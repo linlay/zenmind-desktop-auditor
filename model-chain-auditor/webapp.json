@@ -3,12 +3,12 @@
   "id": "webapp-b96ba230985d634c",
   "key": "model-chain-auditor",
   "label": "模型链路审计",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "target": "any",
   "hosting": "desktop",
   "appConfig": {},
   "frontend": {
-    "root": "src/public",
+    "root": "frontend",
     "index": "index.html",
     "routeConfig": {
       "backendPrefixes": ["/api"]
@@ -17,7 +17,7 @@
   "backend": {
     "command": {
       "type": "electron-node",
-      "entry": "src/server.mjs"
+      "entry": "backend/server.mjs"
     },
     "health": {
       "type": "http",
