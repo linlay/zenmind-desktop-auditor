@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 2,
+  "id": "regional-sales-report",
+  "key": "regional-sales-report",
+  "label": "区域销售分析报告",
+  "version": "1.0.0",
+  "hosting": "desktop",
+  "target": "any",
+  "frontend": {
+    "root": "frontend",
+    "index": "index.html",
+    "routeConfig": {
+      "backendPrefixes": ["/api"]
+    }
+  },
+  "backend": {
+    "command": { "type": "electron-node", "entry": "backend/server.mjs" },
+    "health": { "type": "http", "path": "/api/health", "startupTimeoutMs": 10000 },
+    "shutdownTimeoutMs": 3000
+  }
+}

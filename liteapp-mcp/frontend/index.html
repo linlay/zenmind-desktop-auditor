@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>区域销售分析报告</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>区域销售分析报告</h1>
+      <p class="subtitle" id="scopeLine">加载中…</p>
+    </div>
+    <div class="topbar-actions">
+      <span class="stamp" id="stamp"></span>
+      <button id="refreshBtn" type="button">刷新数据</button>
+    </div>
+  </header>
+
+  <main id="app">
+    <section class="state" id="stateBox">
+      <p id="stateText">正在从区域销售连接器读取数据…</p>
+      <button id="loginBtn" type="button" hidden>登录区域销售账号</button>
+    </section>
+
+    <div id="report" hidden>
+      <section class="cards" id="cards"></section>
+
+      <section class="panel">
+        <h2>月度目标达成</h2>
+        <p class="hint">条形为实际业绩占目标比例，红色表示未达标。</p>
+        <div class="table-wrap">
+          <table id="monthTable">
+            <thead>
+              <tr><th>月份</th><th class="num">目标</th><th class="num">实际</th><th class="num">订单数</th><th class="num">达成率</th><th>达成</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>品类结构与毛利</h2>
+        <div class="table-wrap">
+          <table id="categoryTable">
+            <thead>
+              <tr><th>品类</th><th class="num">销量</th><th class="num">销售额</th><th class="num">占比</th><th class="num">毛利</th><th class="num">毛利率</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="grid-2">
+        <section class="panel">
+          <h2>渠道结构</h2>
+          <div class="table-wrap">
+            <table id="channelTable">
+              <thead><tr><th>渠道</th><th class="num">订单数</th><th class="num">销售额</th><th class="num">占比</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>退货与库存</h2>
+          <div class="table-wrap">
+            <table id="returnTable">
+              <thead><tr><th>退货状态</th><th class="num">单数</th><th class="num">金额</th><th>是否冲减销售</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="hint" id="inventoryLine"></p>
+        </section>
+      </div>
+
+      <section class="panel">
+        <h2>客户 Top 10</h2>
+        <div class="table-wrap">
+          <table id="customerTable">
+            <thead><tr><th>客户</th><th>分层</th><th class="num">订单数</th><th class="num">销售额</th><th class="num">占比</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>订单状态分布</h2>
+        <div class="table-wrap">
+          <table id="statusTable">
+            <thead><tr><th>状态</th><th class="num">订单数</th><th class="num">金额</th><th>计入业绩</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel notes">
+        <h2>统计口径</h2>
+        <ul>
+          <li>业绩口径：仅统计 confirmed、partial_shipped、shipped 订单，不含 pending 与 cancelled；为下单业绩，非财务收入确认。</li>
+          <li>毛利 = 明细折后金额 − 数量 × 成交单位成本快照，采用历史成交成本。</li>
+          <li>仅 received 退货冲减净销售；应收净额 = 订单总额 − 已收货退货 − 核销回款 + 已退款。</li>
+          <li>库存为快照数据，不能用于周转率或缺货推断。</li>
+          <li>数据范围受当前业务账号权限限制，仅展示该账号可见的订单、客户与目标。</li>
+        </ul>
+      </section>
+    </div>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
