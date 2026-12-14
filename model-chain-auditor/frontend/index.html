@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Model Chain Auditor</title>
+    <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <svg class="icon-sprite" aria-hidden="true">
+      <symbol id="i-hub" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="2.5"></circle>
+        <circle cx="5" cy="5" r="2"></circle>
+        <circle cx="19" cy="5" r="2"></circle>
+        <circle cx="5" cy="19" r="2"></circle>
+        <circle cx="19" cy="19" r="2"></circle>
+        <path d="m6.5 6.5 3.8 3.8M17.5 6.5l-3.8 3.8M6.5 17.5l3.8-3.8M17.5 17.5l-3.8-3.8"></path>
+      </symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"></polygon></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"></rect></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="m8 12 2.5 2.5L16 9"></path>
+      </symbol>
+      <symbol id="i-x" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="m9 9 6 6"></path>
+        <path d="m15 9-6 6"></path>
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="M12 7v5l3 2"></path>
+      </symbol>
+      <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect x="9" y="9" width="11" height="11" rx="2"></rect>
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+      </symbol>
+      <symbol id="i-download" viewBox="0 0 24 24">
+        <path d="M12 3v12"></path>
+        <path d="m7 10 5 5 5-5"></path>
+        <path d="M4 21h16"></path>
+      </symbol>
+      <symbol id="i-key" viewBox="0 0 24 24">
+        <circle cx="8" cy="15" r="4"></circle>
+        <path d="m11 12 9-9"></path>
+        <path d="m17 6 3 3"></path>
+        <path d="m14 9 3 3"></path>
+      </symbol>
+      <symbol id="i-user" viewBox="0 0 24 24">
+        <circle cx="12" cy="8" r="4"></circle>
+        <path d="M4 20a8 8 0 0 1 16 0"></path>
+      </symbol>
+      <symbol id="i-save" viewBox="0 0 24 24">
+        <path d="M5 3h12l4 4v14H3V3z"></path>
+        <path d="M7 3v6h10V3"></path>
+        <path d="M7 21v-8h10v8"></path>
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24">
+        <path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path>
+        <path d="M21 3v5h-5"></path>
+        <path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path>
+        <path d="M3 21v-5h5"></path>
+      </symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24">
+        <path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+      </symbol>
+      <symbol id="i-up" viewBox="0 0 24 24">
+        <path d="M12 19V5"></path>
+        <path d="M5 12l7-7 7 7"></path>
+      </symbol>
+      <symbol id="i-home" viewBox="0 0 24 24">
+        <path d="M3 10.5 12 3l9 7.5"></path>
+        <path d="M5 9.5V21h14V9.5"></path>
+      </symbol>
+      <symbol id="i-drive" viewBox="0 0 24 24">
+        <rect x="2.5" y="6.5" width="19" height="11" rx="2"></rect>
+        <circle cx="6.5" cy="12" r="1.2"></circle>
+        <circle cx="10" cy="12" r="1.2"></circle>
+      </symbol>
+    </svg>
+
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-mark"><svg class="icon"><use href="#i-hub"></use></svg></span>
+          <div>
+            <strong>Model Chain Auditor</strong>
+            <span>全量模型链路验证</span>
+          </div>
+        </div>
+        <div class="service-state">
+          <span class="status-dot"></span>
+          <span>独立本地服务</span>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="intro auditor-intro">
+        <div>
+          <p class="eyebrow">DISCOVER → AUDIT · ALL MODELS</p>
+          <h1>先发现全部模型，再逐档验证思考强度</h1>
+          <p class="intro-copy">默认使用「小君」智能体发起调用，自动使用本机 Desktop 本地身份，无需账号密码；先发现全部模型并以卡片展示，再对每个模型按「低 / 中 / 高 / 超高 / 最高」五档思考强度逐一发送“你好”验证，最后给出完整报告。</p>
+        </div>
+        <div class="run-overview" id="runOverview">
+          <span class="status-badge idle" id="statusBadge">等待开始</span>
+          <strong id="phaseLabel">尚未运行</strong>
+          <p id="phaseMessage">确认连接配置后，点击开始。</p>
+        </div>
+      </section>
+
+      <section class="connection-band">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">PLATFORM CONNECTION</p>
+            <h2>连接配置</h2>
+          </div>
+          <span class="token-state" id="tokenState">正在读取配置</span>
+        </div>
+        <div class="connection-grid">
+          <label class="field">
+            <span class="field-title"><svg class="icon"><use href="#i-hub"></use></svg>Platform URL</span>
+            <input id="platformUrl" type="url" spellcheck="false" placeholder="http://127.0.0.1:17078">
+          </label>
+          <label class="field">
+            <span class="field-title"><svg class="icon"><use href="#i-user"></use></svg>默认智能体</span>
+            <input id="agentKey" type="text" spellcheck="false" placeholder="cutej">
+          </label>
+          <label class="field data-home-field">
+            <span class="field-title"><svg class="icon"><use href="#i-key"></use></svg>CuteJ 数据目录<span class="required-badge">Windows 必填</span></span>
+            <div class="input-with-button">
+              <input id="dataHome" type="text" spellcheck="false" placeholder="CuteJ 数据目录（含 .desktop；macOS 默认 ~/.cutej，Windows 必填）">
+              <button id="pickDataHomeButton" class="icon-button" type="button" title="选择目录" aria-label="选择目录">
+                <svg class="icon"><use href="#i-folder"></use></svg>
+              </button>
+            </div>
+          </label>
+          <label class="field">
+            <span class="field-title"><svg class="icon"><use href="#i-key"></use></svg>备用 Token 文件（可选）</span>
+            <input id="tokenFile" type="text" spellcheck="false" placeholder="通常留空，auditor 自动使用本机 Desktop 身份">
+          </label>
+          <label class="field">
+            <span class="field-title"><svg class="icon"><use href="#i-key"></use></svg>临时 Token</span>
+            <input id="temporaryToken" type="password" spellcheck="false" autocomplete="off" placeholder="不保存；留空则读取 Token 文件">
+          </label>
+          <label class="field">
+            <span class="field-title"><svg class="icon"><use href="#i-clock"></use></svg>单模型超时</span>
+            <div class="input-with-unit">
+              <input id="timeoutMs" type="number" min="5000" max="1800000" step="1000">
+              <span>ms</span>
+            </div>
+          </label>
+          <label class="field">
+            <span class="field-title"><svg class="icon"><use href="#i-loader"></use></svg>最大并发</span>
+            <div class="input-with-unit">
+              <input id="maxConcurrency" type="number" min="1" max="50" step="1" value="30">
+              <span>项</span>
+            </div>
+          </label>
+          <label class="field field-checkbox">
+            <span class="field-title"><svg class="icon"><use href="#i-save"></use></svg>审计对话保留到 CuteJ 历史</span>
+            <span class="checkbox-row">
+              <input id="auditChatsVisible" type="checkbox" checked>
+              <span class="field-note">默认勾选：每次审计的全部对话（例如 21 个模型 × 5 档 = 105 条，含「你好」与模型反馈）会可见并保留在 CuteJ 历史里；取消勾选：对话隐藏且每条跑完即删，CuteJ 中不保留审计痕迹。</span>
+            </span>
+          </label>
+        </div>
+        <div class="connection-footer">
+          <p id="connectionHint">默认自动签发本机 Desktop 短期 Token，不需要账号密码。</p>
+          <button class="ghost-button" id="saveConfigButton" type="button">
+            <svg class="icon"><use href="#i-save"></use></svg>
+            <span>保存连接配置</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="one-click-band">
+        <div>
+          <span class="one-click-kicker">MODEL FLOW</span>
+          <h2>先发现全部模型，再逐档思考强度审计</h2>
+          <p id="discoverySummary">第一步：发现全部模型并以卡片展示；第二步：对每个模型按「低 / 中 / 高 / 超高 / 最高」五档思考强度逐一验证。</p>
+        </div>
+        <div class="one-click-actions">
+          <button class="ghost-button discover-button" id="discoverButton" type="button">
+            <svg class="icon"><use href="#i-hub"></use></svg>
+            <span>发现全部模型</span>
+          </button>
+          <button class="primary-button audit-button" id="startButton" type="button">
+            <svg class="icon"><use href="#i-play"></use></svg>
+            <span>开始审计</span>
+          </button>
+          <button class="ghost-button stop-button" id="stopButton" type="button" hidden>
+            <svg class="icon"><use href="#i-stop"></use></svg>
+            <span>停止</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="progress-band">
+        <div class="progress-copy">
+          <span id="progressLabel">尚未开始</span>
+          <strong id="progressPercent">0%</strong>
+        </div>
+        <div class="progress-track" id="progressTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <span id="progressBar"></span>
+        </div>
+      </section>
+
+      <section class="catalog-band" id="catalogBand">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">MODEL CATALOG</p>
+            <div class="report-title-row">
+              <h2>已发现的模型</h2>
+              <span class="app-version-chip" id="catalogCount">0 个模型</span>
+            </div>
+          </div>
+          <span class="token-state" id="catalogHint">点击「发现全部模型」获取模型列表。</span>
+        </div>
+        <div class="discovery-warnings hidden" id="discoveryWarnings"></div>
+        <div class="catalog-list" id="catalogList">
+          <div class="empty-result">
+            <svg class="icon"><use href="#i-hub"></use></svg>
+            <span>尚未发现模型。每张卡片显示一个模型及其五档思考强度；审计结果会直接显示在卡片上。</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="report-band" id="reportBand">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">AUDIT SUMMARY</p>
+            <div class="report-title-row">
+              <h2>审计汇总</h2>
+              <span class="app-version-chip" id="reportAppVersion">App 版本 --</span>
+            </div>
+          </div>
+          <div class="report-actions">
+            <button class="icon-button" id="copyButton" type="button" title="复制报告" aria-label="复制报告" disabled>
+              <svg class="icon"><use href="#i-copy"></use></svg>
+            </button>
+            <button class="ghost-button" id="exportButton" type="button" disabled>
+              <svg class="icon"><use href="#i-download"></use></svg>
+              <span>导出 CSV</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="summary-grid" id="summaryGrid">
+          <div><span>模型总数</span><strong>0</strong></div>
+          <div><span>测试项</span><strong>0</strong></div>
+          <div><span>通过</span><strong>0</strong></div>
+          <div><span>失败</span><strong>0</strong></div>
+          <div><span>已取消</span><strong>0</strong></div>
+        </div>
+        <p class="summary-note">审计结果直接显示在上方每张模型卡片上：五档思考强度逐档点亮，点击卡片可查看详细报错与模型响应，点「单独重测」可只重验该模型。</p>
+
+        <div class="activity-section">
+          <div class="activity-heading">
+            <h3>运行记录</h3>
+            <span id="reportPath"></span>
+          </div>
+          <ol class="activity-list" id="activityList">
+            <li class="activity-empty">暂无执行记录</li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="history-band">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">AUDIT HISTORY</p>
+            <h2>历史审计记录</h2>
+          </div>
+          <button class="ghost-button" id="refreshHistoryButton" type="button">
+            <svg class="icon"><use href="#i-refresh"></use></svg>
+            <span>刷新历史</span>
+          </button>
+        </div>
+        <div class="history-list" id="historyList">
+          <div class="history-empty">暂无历史审计记录。</div>
+        </div>
+      </section>
+    </main>
+
+    <dialog class="result-dialog" id="resultDialog">
+      <div class="result-dialog-head">
+        <div>
+          <span class="result-dialog-kicker">MODEL DETAIL</span>
+          <h2 id="resultDialogTitle">模型详情</h2>
+          <p id="resultDialogMeta"></p>
+        </div>
+        <button class="icon-button" id="closeResultDialog" type="button" aria-label="关闭">
+          <svg class="icon"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <div class="result-dialog-status" id="resultDialogStatus"></div>
+      <div class="result-dialog-body" id="resultDialogBody"></div>
+    </dialog>
+
+    <dialog class="dir-picker-dialog" id="dirPickerDialog">
+      <div class="dir-picker-head">
+        <div>
+          <span class="dir-picker-kicker">BROWSE FOLDER</span>
+          <h2>选择 CuteJ 数据目录</h2>
+          <p>请在浏览器里直接浏览并选择 Windows 上 CuteJ 的数据目录（含 .desktop 的那一层）</p>
+        </div>
+        <button class="icon-button" id="dirPickerClose" type="button" aria-label="关闭">
+          <svg class="icon"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <div class="dir-picker-current">
+        <span class="dir-picker-current-label">当前目录</span>
+        <code id="dirPickerPath">…</code>
+      </div>
+      <div class="dir-picker-tools">
+        <button class="ghost-button" id="dirPickerUp" type="button">
+          <svg class="icon"><use href="#i-up"></use></svg>
+          <span>上一级</span>
+        </button>
+        <button class="ghost-button" id="dirPickerHome" type="button">
+          <svg class="icon"><use href="#i-home"></use></svg>
+          <span id="dirPickerHomeLabel">主目录</span>
+        </button>
+        <span class="dir-picker-error" id="dirPickerError"></span>
+      </div>
+      <ul class="dir-picker-list" id="dirPickerList"></ul>
+      <div class="dir-picker-foot">
+        <button class="text-button" id="dirPickerUseNative" type="button">改用系统对话框</button>
+        <span class="dir-picker-spacer"></span>
+        <button class="ghost-button" id="dirPickerCancel" type="button">取消</button>
+        <button class="primary-button" id="dirPickerConfirm" type="button">
+          <svg class="icon"><use href="#i-folder"></use></svg>
+          <span>选择此目录</span>
+        </button>
+      </div>
+    </dialog>
+
+    <script type="module" src="/app.mjs"></script>
+  </body>
+</html>
